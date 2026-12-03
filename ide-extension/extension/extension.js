@@ -314,15 +314,25 @@ function isProcessEnvReady() {
   return urlsOk && keyOk;
 }
 
+async function chatgptRequest(action, body = null) {
+  const result = await httpJson(`/api/v1/chatgpt/${action}`, body ? 'POST' : 'GET', body, 12000);
+  if (!result.ok || result.data?.ok === false) {
+    throw new Error(result.data?.error || `ChatGPT Gateway: HTTP ${result.status}`);
+  }
+  return result.data;
+}
+
 async function getState(context) {
   const autoEnabled = context ? context.globalState.get('moonagy.autoEnabled', true) : true;
-  const [overview, doctor, env, providers] = await Promise.all([
+  const [overview, doctor, env, providers, chatgpt] = await Promise.all([
     fetchOverview(2500),
     getDoctorSummary(),
     getWindowsEnv(),
     fetchMaskedProviders(),
+    chatgptRequest('accounts').catch(() => null),
   ]);
   return {
+    chatgpt,
     gatewayUrl: GATEWAY,
     autoEnabled,
     processEnvReady: isProcessEnvReady(),
@@ -480,6 +490,27 @@ class MoonAgyViewProvider {
             await deleteModel(msg.providerId, msg.modelId);
             await this.pushState(`Deleted model ${msg.modelId}.`);
             break;
+          case 'chatgptToggle':
+          case 'chatgptActivate':
+          case 'chatgptRemove': {
+            const accountId = typeof msg.accountId === 'string' ? msg.accountId.trim() : '';
+            if (!accountId) throw new Error('Missing ChatGPT account ID');
+            const action = { chatgptToggle: 'toggle', chatgptActivate: 'activate', chatgptRemove: 'remove' }[msg.type];
+            if (action === 'remove') {
+              const confirm = await vscode.window.showWarningMessage('Remove this ChatGPT account from MoonAGY?', { modal: true }, 'Remove');
+              if (confirm !== 'Remove') { await this.pushState(); break; }
+            }
+            await chatgptRequest(action, action === 'toggle' ? { accountId, enabled: msg.enabled === true } : { accountId });
+            await this.pushState('ChatGPT account updated.');
+            break;
+          }
+          case 'chatgptPool': {
+            if (!['fill-first', 'round-robin'].includes(msg.strategy)) throw new Error('Invalid pool strategy');
+            const current = await chatgptRequest('accounts');
+            await chatgptRequest('pool', { strategy: msg.strategy, stickyLimit: current.pool?.stickyLimit || 3 });
+            await this.pushState('ChatGPT pool strategy updated.');
+            break;
+          }
           case 'chatgptLogin': {
             const text = await startChatgptLogin(this);
             await this.pushState(text);
@@ -599,6 +630,14 @@ function getHtml() {
     padding: 6px 8px; border-radius: 6px; border: 1px solid var(--vscode-panel-border);
   }
   .item-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .account-name { overflow-wrap: anywhere; }
+  .account-active { color: var(--vscode-charts-yellow, #e5b648); }
+  .account-active[aria-pressed="true"]:disabled { opacity: 1; }
+  .account-activate:hover:not(:disabled) { color: var(--vscode-charts-yellow, #e5b648); background: var(--vscode-toolbar-hoverBackground); border-color: transparent; }
+  .segments { display: flex; flex-wrap: wrap; gap: 4px; }
+  .segments .btn { flex: 1 0 auto; }
+  .segments .btn[aria-pressed="true"] { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+  .icon-btn:focus-visible, .segments .btn:focus-visible, .switch input:focus-visible + .slider { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
   .switch { position: relative; display: inline-block; width: 32px; height: 18px; cursor: pointer; }
   .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
   .slider {
@@ -681,7 +720,14 @@ function getHtml() {
   <div id="tab-connect" class="wrap hidden">
     <div class="card">
       <div class="title"><span>ChatGPT Subscription</span></div>
-      <div id="accountsList" class="list muted">No accounts connected.</div>
+      <div id="accountsList" class="list muted">Loading accounts...</div>
+      <div id="poolSettings" class="field hidden">Account selection
+        <div class="segments" role="group" aria-label="Account selection strategy">
+          <button type="button" class="btn" data-strategy="fill-first" aria-pressed="false">Fill first</button>
+          <button type="button" class="btn" data-strategy="round-robin" aria-pressed="false">Round robin</button>
+        </div>
+      </div>
+      <div class="muted">To use only one account, switch off the others. Making an account active does not exclude the rest.</div>
       <div class="btns">
         <button id="btnChatgptLogin" class="btn primary">Sign in with ChatGPT</button>
       </div>
@@ -730,6 +776,7 @@ function getHtml() {
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 let busy = false;
+let accountMarkup;
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -740,6 +787,7 @@ function setBusy(v, msg, isErr) {
   document.querySelectorAll('button.btn').forEach((b) => { b.disabled = v; });
   const ms = document.getElementById('masterSwitch');
   if (ms) ms.disabled = v;
+  document.querySelectorAll('#accountsList [data-toggle], #accountsList [data-action]').forEach((el) => { el.disabled = v || el.dataset.locked === 'true'; });
   if (msg !== undefined) {
     const t = document.getElementById('toast');
     t.textContent = msg || '';
@@ -853,10 +901,30 @@ function render(state) {
     listEl.innerHTML = '<div class="muted">No models yet. Open the Connect tab to add one.</div>';
   }
 
-  const accs = Array.isArray(doc.chatgptAccounts) ? doc.chatgptAccounts : [];
-  document.getElementById('accountsList').innerHTML = accs.length
-    ? accs.map((a) => '<div class="item"><span><b>' + esc(a.email) + '</b> (' + esc(a.planType) + ')</span><span class="badge ok">' + esc(a.status) + '</span></div>').join('')
-    : '<div class="muted">No ChatGPT accounts connected.</div>';
+  const chatgpt = state.chatgpt;
+  const accs = Array.isArray(chatgpt?.accounts) ? chatgpt.accounts : [];
+  const list = document.getElementById('accountsList');
+  const markup = accs.length ? accs.map((a) => {
+    const id = esc(a.id);
+    return '<div class="item"><div class="account-name"><b>' + esc(a.email || a.id) + '</b><div class="muted">' + esc(a.planType || a.status) + (a.active && !a.disabled ? ' · Active' : '') + '</div></div>' +
+      '<div class="item-actions"><label class="switch"><input type="checkbox" aria-label="Enable ' + esc(a.email || a.id) + '" data-toggle="' + id + '" ' + (!a.disabled ? 'checked' : '') + '><span class="slider"></span></label>' +
+      '<button type="button" class="icon-btn account-activate ' + (a.active && !a.disabled ? 'account-active' : '') + '" title="' + (a.disabled ? 'Enable account first' : a.active ? 'Active account' : 'Make active') + '" aria-label="Make active" aria-pressed="' + Boolean(a.active && !a.disabled) + '" data-action="chatgptActivate" data-account="' + id + '" data-locked="' + Boolean(a.active || a.disabled) + '" ' + (a.active || a.disabled ? 'disabled' : '') + '><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="' + (a.active && !a.disabled ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="2"><path d="m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z"/></svg></button>' +
+      '<button type="button" class="icon-btn" title="Remove account" aria-label="Remove account" data-action="chatgptRemove" data-account="' + id + '"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 4v6m4-6v6"/></svg></button></div></div>';
+  }).join('') : chatgpt ? 'No ChatGPT accounts connected.' : 'ChatGPT accounts are unavailable. Check the Gateway.';
+  if (markup !== accountMarkup) {
+    list.innerHTML = markup;
+    accountMarkup = markup;
+    list.querySelectorAll('[data-toggle]').forEach((el) => el.addEventListener('change', () => {
+      const enabled = el.checked;
+      el.checked = el.defaultChecked;
+      send('chatgptToggle', { accountId: el.dataset.toggle, enabled });
+    }));
+    list.querySelectorAll('[data-action]').forEach((el) => el.addEventListener('click', () => send(el.dataset.action, { accountId: el.dataset.account })));
+  }
+  document.getElementById('poolSettings').classList.toggle('hidden', accs.length < 2);
+  document.querySelectorAll('[data-strategy]').forEach((el) => {
+    el.setAttribute('aria-pressed', String(el.dataset.strategy === (chatgpt?.pool?.strategy || 'fill-first')));
+  });
 }
 
 window.addEventListener('message', (ev) => {
@@ -870,6 +938,9 @@ window.addEventListener('message', (ev) => {
   }
 });
 
+document.querySelectorAll('[data-strategy]').forEach((el) => el.addEventListener('click', () => {
+  if (el.getAttribute('aria-pressed') !== 'true') send('chatgptPool', { strategy: el.dataset.strategy });
+}));
 send('loadState', {}, 'Loading...');
 </script>
 </body>
