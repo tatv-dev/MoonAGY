@@ -1,0 +1,918 @@
+const vscode = require('vscode');
+const { execFile, spawn } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const { promisify } = require('util');
+
+const execFileAsync = promisify(execFile);
+
+const GATEWAY_HOST = '127.0.0.1';
+const GATEWAY_PORT = 24180;
+const GATEWAY = `http://${GATEWAY_HOST}:${GATEWAY_PORT}`;
+const LOCAL_APPDATA = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+const BIN_PATH = path.join(LOCAL_APPDATA, 'moonagy', 'bin', 'moonagy.exe');
+const ENV_KEYS = ['CLOUD_CODE_URL', 'GOOGLE_GEMINI_BASE_URL', 'AICODE_ENDPOINT_URL'];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function httpJson(urlPath, method = 'GET', bodyObj = null, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    const payload = bodyObj !== null ? JSON.stringify(bodyObj) : null;
+    const headers = { 'Content-Type': 'application/json' };
+    if (payload !== null) {
+      headers['Content-Length'] = Buffer.byteLength(payload);
+    }
+    const req = http.request(
+      {
+        hostname: GATEWAY_HOST,
+        port: GATEWAY_PORT,
+        path: urlPath,
+        method,
+        headers,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { raw += chunk; });
+        res.on('end', () => {
+          let data = {};
+          try { data = raw ? JSON.parse(raw) : {}; } catch { data = { raw }; }
+          resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, data });
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('Request timeout')));
+    req.on('error', (err) => reject(err));
+    if (payload !== null) req.write(payload);
+    req.end();
+  });
+}
+
+async function runExec(file, args, timeout = 15000, extraEnv = null) {
+  try {
+    const { stdout, stderr } = await execFileAsync(file, args, {
+      timeout,
+      windowsHide: true,
+      maxBuffer: 2 * 1024 * 1024,
+      env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
+    });
+    return { ok: true, stdout: String(stdout || '').trim(), stderr: String(stderr || '').trim() };
+  } catch (err) {
+    return {
+      ok: false,
+      stdout: String(err && err.stdout ? err.stdout : '').trim(),
+      stderr: String(err && err.stderr ? err.stderr : '').trim(),
+      error: String(err && err.message ? err.message : err),
+    };
+  }
+}
+
+async function fetchOverview(timeoutMs = 2500) {
+  try {
+    const res = await httpJson('/api/v1/overview', 'GET', null, timeoutMs);
+    if (!res.ok) return { online: false, error: `HTTP ${res.status}` };
+    const d = res.data || {};
+    return {
+      online: true,
+      uptime: Number(d.uptimeSec ?? d.uptime ?? 0),
+      liveModels: Array.isArray(d.models) ? d.models : [],
+      health: Array.isArray(d.health) ? d.health : [],
+      inFlight: Number(d.inFlight || 0),
+    };
+  } catch (err) {
+    return { online: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+async function fetchMaskedProviders() {
+  try {
+    const res = await httpJson('/api/v1/config', 'GET', null, 2500);
+    if (!res.ok || !res.data) return [];
+    const cfg = res.data.config || res.data;
+    const providers = Array.isArray(cfg.providers) ? cfg.providers : [];
+    return providers.map((p) => ({
+      id: p.id || p.name || '',
+      name: p.name || p.id || '',
+      type: p.type || '',
+      enabled: p.enabled !== false,
+      models: Array.isArray(p.models)
+        ? p.models.map((m) => ({
+            id: m.id || '',
+            label: m.label || m.name || m.id || '',
+            enabled: m.enabled !== false,
+          }))
+        : [],
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function getDoctorSummary() {
+  if (!fs.existsSync(BIN_PATH)) {
+    return { binExists: false, error: `Binary not found: ${BIN_PATH}` };
+  }
+  const res = await runExec(BIN_PATH, ['doctor', '--json'], 12000);
+  const raw = res.stdout || res.stderr;
+  try {
+    const doc = JSON.parse(raw);
+    return {
+      binExists: true,
+      version: doc.version || 'unknown',
+      providers: Number(doc.providers || 0),
+      validationOk: Boolean(doc.validationOk),
+      chatgptAccounts: Array.isArray(doc.chatgptAccounts)
+        ? doc.chatgptAccounts.map((a) => ({
+            email: a.email || a.name || a.id || 'unknown',
+            planType: a.planType || 'unknown',
+            status: a.status || 'unknown',
+            active: Boolean(a.active),
+          }))
+        : [],
+      syncedKeys: doc.antigravity && Array.isArray(doc.antigravity.syncedKeys) ? doc.antigravity.syncedKeys : [],
+      inSync: Boolean(doc.antigravity && doc.antigravity.inSync),
+      ideInSync: Boolean(doc.antigravity && doc.antigravity.ide && doc.antigravity.ide.inSync),
+    };
+  } catch {
+    return {
+      binExists: true,
+      error: res.error || res.stderr || 'Failed to parse moonagy doctor --json output',
+    };
+  }
+}
+
+async function getWindowsEnv() {
+  const script = `
+    $out = @{}
+    foreach ($k in @('CLOUD_CODE_URL','GOOGLE_GEMINI_BASE_URL','AICODE_ENDPOINT_URL','GEMINI_API_KEY')) {
+      $out[$k] = [Environment]::GetEnvironmentVariable($k, 'User')
+    }
+    $out | ConvertTo-Json -Compress
+  `;
+  const res = await runExec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 8000);
+  if (!res.ok) return { envEnabled: false, envVars: {}, error: res.error || res.stderr };
+  try {
+    const envVars = JSON.parse(res.stdout || '{}');
+    const urlsOk = ENV_KEYS.every((k) => String(envVars[k] || '').trim().replace(/\/+$/, '') === GATEWAY);
+    const keyOk = Boolean(String(envVars.GEMINI_API_KEY || '').trim());
+    return { envEnabled: urlsOk && keyOk, envVars };
+  } catch {
+    return { envEnabled: false, envVars: {} };
+  }
+}
+
+async function setWindowsEnv(enabled) {
+  const script = enabled
+    ? `
+      foreach ($k in @('CLOUD_CODE_URL','GOOGLE_GEMINI_BASE_URL','AICODE_ENDPOINT_URL')) {
+        [Environment]::SetEnvironmentVariable($k, '${GATEWAY}', 'User')
+      }
+      if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('GEMINI_API_KEY', 'User'))) {
+        [Environment]::SetEnvironmentVariable('GEMINI_API_KEY', 'moonagy-local', 'User')
+      }
+      Write-Output 'OK'
+    `
+    : `
+      foreach ($k in @('CLOUD_CODE_URL','GOOGLE_GEMINI_BASE_URL','AICODE_ENDPOINT_URL')) {
+        [Environment]::SetEnvironmentVariable($k, $null, 'User')
+      }
+      if ([Environment]::GetEnvironmentVariable('GEMINI_API_KEY', 'User') -eq 'moonagy-local') {
+        [Environment]::SetEnvironmentVariable('GEMINI_API_KEY', $null, 'User')
+      }
+      Write-Output 'OK'
+    `;
+  const res = await runExec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 8000);
+  if (!res.ok) throw new Error(res.stderr || res.error || 'Failed to update environment variables');
+  return getWindowsEnv();
+}
+
+async function startGateway() {
+  if (!fs.existsSync(BIN_PATH)) throw new Error(`Binary not found: ${BIN_PATH}`);
+  const cur = await fetchOverview(1200);
+  if (cur.online) return { ok: true, alreadyRunning: true };
+  const child = spawn(BIN_PATH, ['serve'], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  child.unref();
+  for (let i = 0; i < 20; i += 1) {
+    await sleep(250);
+    const probe = await fetchOverview(1000);
+    if (probe.online) return { ok: true, started: true };
+  }
+  throw new Error('Started moonagy serve, but gateway did not respond within 5s');
+}
+
+async function stopGateway() {
+  await runExec('taskkill.exe', ['/IM', 'moonagy.exe', '/F'], 8000);
+  await sleep(300);
+  const probe = await fetchOverview(1000);
+  return { ok: !probe.online };
+}
+
+async function restartGateway() {
+  await stopGateway();
+  await sleep(300);
+  return startGateway();
+}
+
+async function toggleModel(providerId, modelId, enabled) {
+  const cfgRes = await httpJson('/api/v1/config', 'GET', null, 3000);
+  if (!cfgRes.ok || !cfgRes.data) throw new Error('Gateway is offline or config is unavailable');
+  const cfg = cfgRes.data.config || cfgRes.data;
+  const providers = Array.isArray(cfg.providers) ? cfg.providers : [];
+  const prov = providers.find((p) => (p.id || p.name) === providerId);
+  if (!prov || !Array.isArray(prov.models)) throw new Error(`Provider not found: ${providerId}`);
+  const mod = prov.models.find((m) => m.id === modelId);
+  if (!mod) throw new Error(`Model not found: ${modelId}`);
+  mod.enabled = Boolean(enabled);
+  const putRes = await httpJson('/api/v1/config?sync=1', 'PUT', cfg, 8000);
+  if (!putRes.ok) throw new Error((putRes.data && putRes.data.error) || `HTTP ${putRes.status}`);
+  return { ok: true };
+}
+
+async function deleteModel(providerId, modelId) {
+  const cfgRes = await httpJson('/api/v1/config', 'GET', null, 3000);
+  if (!cfgRes.ok || !cfgRes.data) throw new Error('Gateway is offline or config is unavailable');
+  const cfg = cfgRes.data.config || cfgRes.data;
+  const providers = Array.isArray(cfg.providers) ? cfg.providers : [];
+  const prov = providers.find((p) => (p.id || p.name) === providerId);
+  if (!prov || !Array.isArray(prov.models)) throw new Error(`Provider not found: ${providerId}`);
+  prov.models = prov.models.filter((m) => m.id !== modelId);
+  if (prov.models.length === 0) {
+    cfg.providers = providers.filter((p) => (p.id || p.name) !== providerId);
+  }
+  const putRes = await httpJson('/api/v1/config?sync=1', 'PUT', cfg, 8000);
+  if (!putRes.ok) throw new Error((putRes.data && putRes.data.error) || `HTTP ${putRes.status}`);
+  return { ok: true };
+}
+
+async function getChatgptSnapshot() {
+  const res = await runExec(BIN_PATH, ['chatgpt', 'status', '--json'], 8000);
+  if (!res.ok) return '';
+  try {
+    const data = JSON.parse(res.stdout || '{}');
+    const accs = Array.isArray(data.accounts) ? data.accounts : [];
+    return accs.map((a) => `${a.id}:${a.status}:${a.updatedAt || ''}`).sort().join('|');
+  } catch {
+    return '';
+  }
+}
+
+function watchChatgptLoginAndSync(prevSnap, provider) {
+  let stopped = false;
+  (async () => {
+    for (let i = 0; i < 40 && !stopped; i += 1) {
+      await sleep(3000);
+      const curSnap = await getChatgptSnapshot();
+      if (curSnap && curSnap !== prevSnap && curSnap.includes(':connected:')) {
+        stopped = true;
+        const r = await runExec(BIN_PATH, ['chatgpt', 'models', '--add', '--sync'], 20000);
+        if (r.ok) {
+          try {
+            await restartGateway();
+            await provider.pushState('ChatGPT models fetched, synced, and Gateway restarted!');
+          } catch (err) {
+            await provider.pushState(`ChatGPT models synced. Please click Restart (${err.message}).`, true);
+          }
+        }
+        return;
+      }
+    }
+  })().catch(() => {});
+  return () => { stopped = true; };
+}
+
+async function startChatgptLogin(provider) {
+  const prevSnap = await getChatgptSnapshot();
+  const ov = await fetchOverview(1200);
+  if (!ov.online) await startGateway();
+  const res = await httpJson('/api/v1/chatgpt/signin', 'POST', {}, 15000);
+  const authUrl = res.data && (res.data.authUrl || res.data.url);
+  if (authUrl) {
+    watchChatgptLoginAndSync(prevSnap, provider);
+    await vscode.env.openExternal(vscode.Uri.parse(authUrl));
+    return 'Browser opened for ChatGPT sign-in. Models will auto-sync once complete.';
+  }
+  const term = vscode.window.createTerminal('MoonAGY ChatGPT Login');
+  term.show();
+  term.sendText(`"${BIN_PATH}" chatgpt login`);
+  watchChatgptLoginAndSync(prevSnap, provider);
+  return 'Opened Terminal running moonagy chatgpt login.';
+}
+
+function isProcessEnvReady() {
+  const urlsOk = ENV_KEYS.every(
+    (k) => String(process.env[k] || '').trim().replace(/\/+$/, '') === GATEWAY,
+  );
+  const keyOk = Boolean(String(process.env.GEMINI_API_KEY || '').trim());
+  return urlsOk && keyOk;
+}
+
+async function getState(context) {
+  const autoEnabled = context ? context.globalState.get('moonagy.autoEnabled', true) : true;
+  const [overview, doctor, env, providers] = await Promise.all([
+    fetchOverview(2500),
+    getDoctorSummary(),
+    getWindowsEnv(),
+    fetchMaskedProviders(),
+  ]);
+  return {
+    gatewayUrl: GATEWAY,
+    autoEnabled,
+    processEnvReady: isProcessEnvReady(),
+    overview,
+    doctor,
+    env,
+    providers,
+  };
+}
+
+let ensurePromise = null;
+async function ensureReady(context, force = false) {
+  if (ensurePromise) return ensurePromise;
+  ensurePromise = (async () => {
+    const autoEnabled = context ? context.globalState.get('moonagy.autoEnabled', true) : true;
+    if (!force && !autoEnabled) return;
+
+    const env = await getWindowsEnv();
+    if (!env.envEnabled) {
+      await setWindowsEnv(true).catch(() => {});
+    }
+
+    if (!fs.existsSync(BIN_PATH)) return;
+
+    let ov = await fetchOverview(1500);
+    if (!ov.online) {
+      await startGateway().catch(() => {});
+      ov = await fetchOverview(1500);
+    }
+
+    const [doc, providers] = await Promise.all([
+      getDoctorSummary(),
+      fetchMaskedProviders(),
+    ]);
+    if (!doc.binExists) return;
+
+    const hasChatgptModels = providers.some(
+      (p) => (p.type === 'chatgpt' || String(p.id || p.name).toLowerCase().includes('chatgpt')) &&
+        Array.isArray(p.models) && p.models.length > 0,
+    );
+
+    if (doc.chatgptAccounts.length > 0 && !hasChatgptModels) {
+      const r = await runExec(BIN_PATH, ['chatgpt', 'models', '--add', '--sync'], 20000);
+      if (r.ok) {
+        await restartGateway().catch(() => {});
+        return;
+      }
+    }
+
+    if (!doc.inSync || !doc.ideInSync) {
+      await runExec(BIN_PATH, ['sync-antigravity'], 12000);
+    }
+
+    const syncedCount = Array.isArray(doc.syncedKeys) ? doc.syncedKeys.length : 0;
+    const ovAfter = await fetchOverview(1500);
+    if (ovAfter.online && syncedCount > 0 && ovAfter.liveModels.length === 0) {
+      await restartGateway().catch(() => {});
+    }
+  })().finally(() => {
+    ensurePromise = null;
+  });
+  return ensurePromise;
+}
+
+class MoonAgyViewProvider {
+  constructor(statusBarItem, context) {
+    this.view = null;
+    this.statusBarItem = statusBarItem;
+    this.context = context;
+    this.isBusy = false;
+    this.refreshTimer = null;
+  }
+
+  updateStatusBar(state) {
+    if (!this.statusBarItem) return;
+    const online = Boolean(state && state.overview && state.overview.online);
+    const liveCount = state && state.overview && Array.isArray(state.overview.liveModels) ? state.overview.liveModels.length : 0;
+    this.statusBarItem.text = online ? `$(server) MoonAGY: ON (${liveCount})` : '$(circle-slash) MoonAGY: OFF';
+    this.statusBarItem.tooltip = 'Click to open MoonAGY';
+  }
+
+  async pushState(toast = null, isErr = false, isAuto = false) {
+    const state = await getState(this.context);
+    this.updateStatusBar(state);
+    if (this.view) {
+      this.view.webview.postMessage({ type: 'state', state, toast, isErr, isAuto });
+    }
+    return state;
+  }
+
+  async ensureAndPush(isAuto = false) {
+    await ensureReady(this.context).catch(() => {});
+    return this.pushState(null, false, isAuto);
+  }
+
+  resolveWebviewView(webviewView) {
+    this.view = webviewView;
+    webviewView.webview.options = { enableScripts: true };
+    webviewView.webview.html = getHtml();
+
+    if (this.refreshTimer) clearInterval(this.refreshTimer);
+    this.refreshTimer = setInterval(() => {
+      if (webviewView.visible && !this.isBusy) {
+        this.ensureAndPush(true).catch(() => {});
+      }
+    }, 5000);
+
+    webviewView.onDidChangeVisibility(() => {
+      if (webviewView.visible && !this.isBusy) {
+        this.ensureAndPush(true).catch(() => {});
+      }
+    });
+
+    webviewView.onDidDispose(() => {
+      if (this.refreshTimer) {
+        clearInterval(this.refreshTimer);
+        this.refreshTimer = null;
+      }
+      this.view = null;
+    });
+
+    webviewView.webview.onDidReceiveMessage(async (msg) => {
+      if (!msg || !msg.type) return;
+      this.isBusy = true;
+      try {
+        switch (msg.type) {
+          case 'loadState':
+            await this.ensureAndPush(false);
+            break;
+          case 'toggleMaster': {
+            const enabled = Boolean(msg.enabled);
+            if (this.context) {
+              await this.context.globalState.update('moonagy.autoEnabled', enabled);
+            }
+            if (enabled) {
+              await ensureReady(this.context, true);
+              await this.pushState('MoonAGY enabled! Gateway & routing are active.');
+            } else {
+              await stopGateway();
+              await setWindowsEnv(false);
+              await this.pushState('MoonAGY disabled. Default routing restored.');
+            }
+            break;
+          }
+          case 'gatewayRestart':
+            await ensureReady(this.context, true);
+            await restartGateway();
+            await this.pushState('MoonAGY Gateway restarted!');
+            break;
+          case 'toggleModel':
+            await toggleModel(msg.providerId, msg.modelId, msg.enabled);
+            await this.pushState(`${msg.enabled ? 'Enabled' : 'Disabled'} model ${msg.modelId}.`);
+            break;
+          case 'deleteModel':
+            await deleteModel(msg.providerId, msg.modelId);
+            await this.pushState(`Deleted model ${msg.modelId}.`);
+            break;
+          case 'chatgptLogin': {
+            const text = await startChatgptLogin(this);
+            await this.pushState(text);
+            break;
+          }
+          case 'detectLocal': {
+            const r = await runExec(BIN_PATH, ['detect-local', '--add', '--sync', '--json'], 20000);
+            if (!r.ok) throw new Error(r.stderr || r.error || 'Failed to detect local LLMs');
+            await restartGateway();
+            await this.pushState('Detected Local LLMs & restarted Gateway!');
+            break;
+          }
+          case 'addProvider': {
+            const preset = String(msg.preset || '').trim();
+            const model = String(msg.model || '').trim();
+            const apiKey = String(msg.apiKey || '').trim();
+            if (!preset || !model || !apiKey) throw new Error('Please fill in Preset, Model ID, and API Key');
+            const r = await runExec(
+              BIN_PATH,
+              ['add-provider', '--preset', preset, '--api-key-env', 'MOONAGY_TMP_KEY', '--model', model, '--sync', '--json'],
+              20000,
+              { MOONAGY_TMP_KEY: apiKey },
+            );
+            if (!r.ok) throw new Error(r.stderr || r.error || 'Failed to add provider');
+            await restartGateway();
+            await this.pushState(`Added ${preset}/${model} and restarted Gateway!`);
+            break;
+          }
+          default:
+            break;
+        }
+      } catch (err) {
+        await this.pushState(`Error: ${err && err.message ? err.message : String(err)}`, true);
+      } finally {
+        this.isBusy = false;
+      }
+    });
+
+    this.ensureAndPush(false).catch(() => {});
+  }
+}
+
+function getHtml() {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 10px;
+    color: var(--vscode-foreground);
+    background: var(--vscode-sideBar-background);
+    font-family: var(--vscode-font-family);
+    font-size: 12px; line-height: 1.45;
+  }
+  .wrap { display: grid; gap: 10px; }
+  .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .badge {
+    padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700;
+    border: 1px solid var(--vscode-panel-border);
+  }
+  .ok { color: #5ec269; border-color: rgba(94, 194, 105, 0.45); }
+  .err { color: var(--vscode-errorForeground, #f48771); border-color: rgba(244, 135, 113, 0.45); }
+  .warn { color: #e2b93b; border-color: rgba(226, 185, 59, 0.45); }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 6px; }
+  .tab {
+    background: transparent; color: var(--vscode-descriptionForeground);
+    border: 1px solid transparent; border-radius: 4px; padding: 4px 8px; cursor: pointer; font-size: 11px;
+  }
+  .tab.active {
+    color: var(--vscode-foreground);
+    background: var(--vscode-list-activeSelectionBackground, rgba(128,128,128,0.2));
+  }
+  .card {
+    border: 1px solid var(--vscode-panel-border);
+    background: var(--vscode-editor-background);
+    border-radius: 6px; padding: 10px; display: grid; gap: 8px;
+  }
+  .title { font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .muted { color: var(--vscode-descriptionForeground); font-size: 11px; }
+  .mono { font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  button.btn {
+    border: 1px solid var(--vscode-button-border, transparent);
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+    border-radius: 4px; padding: 5px 9px; cursor: pointer; font-size: 11px;
+  }
+  button.btn.primary {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+  }
+  button.btn.danger { color: var(--vscode-errorForeground, #f48771); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .banner {
+    border-radius: 5px; padding: 7px 9px; font-size: 11px;
+    border: 1px solid var(--vscode-panel-border);
+    background: var(--vscode-inputValidation-warningBackground, rgba(226,185,59,0.12));
+  }
+  .banner.err {
+    background: var(--vscode-inputValidation-errorBackground, rgba(244,135,113,0.14));
+  }
+  .field { display: grid; gap: 4px; }
+  input, select {
+    width: 100%; padding: 5px 7px; border-radius: 4px; font-size: 11px;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  }
+  .list { display: grid; gap: 5px; }
+  .item {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 6px 8px; border-radius: 6px; border: 1px solid var(--vscode-panel-border);
+  }
+  .item-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .switch { position: relative; display: inline-block; width: 32px; height: 18px; cursor: pointer; }
+  .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .slider {
+    position: absolute; inset: 0; border-radius: 999px; transition: 0.18s ease;
+    background: rgba(128, 128, 128, 0.35); border: 1px solid var(--vscode-panel-border);
+  }
+  .slider::before {
+    content: ""; position: absolute; width: 12px; height: 12px; left: 2px; top: 2px;
+    border-radius: 50%; background: #ffffff; transition: 0.18s ease;
+  }
+  .switch input:checked + .slider {
+    background: var(--vscode-button-background, #007acc); border-color: transparent;
+  }
+  .switch input:checked + .slider::before { transform: translateX(14px); }
+  .switch input:disabled + .slider { opacity: 0.5; cursor: not-allowed; }
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; padding: 0; border-radius: 5px;
+    border: 1px solid transparent; background: transparent; cursor: pointer;
+    color: var(--vscode-descriptionForeground);
+  }
+  .icon-btn:hover:not(:disabled) {
+    color: var(--vscode-errorForeground, #f48771);
+    background: rgba(244, 135, 113, 0.14);
+    border-color: rgba(244, 135, 113, 0.35);
+  }
+  .icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .chip {
+    display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 10px;
+    border: 1px solid var(--vscode-panel-border); margin: 2px 3px 2px 0;
+  }
+  .hidden { display: none; }
+  .toast { min-height: 16px; font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+      <b>MoonAGY</b>
+      <span id="gwBadge" class="badge">...</span>
+      <span id="uptimeText" class="muted"></span>
+    </div>
+    <label class="switch" title="Turn MoonAGY ON/OFF (auto-manages Gateway, Windows Env & Sync)">
+      <input id="masterSwitch" type="checkbox" checked />
+      <span class="slider"></span>
+    </label>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="overview">Overview</button>
+    <button class="tab" data-tab="models">Models</button>
+    <button class="tab" data-tab="connect">Connect</button>
+  </div>
+
+  <div id="alerts"></div>
+  <div id="toast" class="toast muted"></div>
+
+  <div id="tab-overview" class="wrap">
+    <div class="card">
+      <div class="title"><span>Auto Status</span><span id="verText" class="mono muted"></span></div>
+      <div id="summaryText" class="muted">Loading...</div>
+      <div class="title" style="font-weight:400">
+        <span class="muted">Windows Routing &amp; API Key</span>
+        <span id="envBadge" class="badge">...</span>
+      </div>
+      <div class="btns">
+        <button id="btnRestart" class="btn">Restart Gateway</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-models" class="wrap hidden">
+    <div class="card">
+      <div class="title"><span>Models</span><span id="modelsCount" class="muted"></span></div>
+      <div id="modelsList" class="list"></div>
+    </div>
+  </div>
+
+  <div id="tab-connect" class="wrap hidden">
+    <div class="card">
+      <div class="title"><span>ChatGPT Subscription</span></div>
+      <div id="accountsList" class="list muted">No accounts connected.</div>
+      <div class="btns">
+        <button id="btnChatgptLogin" class="btn primary">Sign in with ChatGPT</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="title"><span>Local LLM (Ollama / LM Studio)</span></div>
+      <div class="btns">
+        <button id="btnDetectLocal" class="btn">Detect Local LLM</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="title"><span>Add API Provider</span></div>
+      <div class="field">
+        <label class="muted">Preset</label>
+        <select id="presetInput">
+          <option value="openrouter">openrouter</option>
+          <option value="openai">openai</option>
+          <option value="anthropic">anthropic</option>
+          <option value="deepseek">deepseek</option>
+          <option value="gemini">gemini</option>
+          <option value="qwen">qwen</option>
+          <option value="groq">groq</option>
+          <option value="together">together</option>
+          <option value="fireworks">fireworks</option>
+          <option value="zai">zai</option>
+          <option value="kimi">kimi</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="muted">Model ID</label>
+        <input id="modelInput" type="text" placeholder="e.g. anthropic/claude-sonnet-4.5" />
+      </div>
+      <div class="field">
+        <label class="muted">API Key</label>
+        <input id="apiKeyInput" type="password" placeholder="sk-..." />
+      </div>
+      <div class="btns">
+        <button id="btnAddProvider" class="btn primary">Add &amp; Sync</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script nonce="${nonce}">
+const vscode = acquireVsCodeApi();
+let busy = false;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function setBusy(v, msg, isErr) {
+  busy = v;
+  document.querySelectorAll('button.btn').forEach((b) => { b.disabled = v; });
+  const ms = document.getElementById('masterSwitch');
+  if (ms) ms.disabled = v;
+  if (msg !== undefined) {
+    const t = document.getElementById('toast');
+    t.textContent = msg || '';
+    t.style.color = isErr ? 'var(--vscode-errorForeground, #f48771)' : 'var(--vscode-descriptionForeground)';
+  }
+}
+
+function send(type, payload, loadingMsg) {
+  if (busy) return;
+  setBusy(true, loadingMsg || 'Working...');
+  vscode.postMessage({ type, ...(payload || {}) });
+}
+
+document.querySelectorAll('.tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab;
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === btn));
+    ['overview', 'models', 'connect'].forEach((k) => {
+      document.getElementById('tab-' + k).classList.toggle('hidden', k !== tab);
+    });
+  });
+});
+
+document.getElementById('masterSwitch').addEventListener('change', (e) => {
+  const enabled = Boolean(e.target.checked);
+  send('toggleMaster', { enabled }, enabled ? 'Enabling MoonAGY...' : 'Disabling MoonAGY...');
+});
+document.getElementById('btnRestart').addEventListener('click', () => send('gatewayRestart', {}, 'Restarting Gateway...'));
+document.getElementById('btnChatgptLogin').addEventListener('click', () => send('chatgptLogin', {}, 'Opening ChatGPT sign-in...'));
+document.getElementById('btnDetectLocal').addEventListener('click', () => send('detectLocal', {}, 'Scanning Local LLMs...'));
+document.getElementById('btnAddProvider').addEventListener('click', () => {
+  const preset = document.getElementById('presetInput').value;
+  const model = document.getElementById('modelInput').value;
+  const apiKey = document.getElementById('apiKeyInput').value;
+  send('addProvider', { preset, model, apiKey }, 'Adding provider...');
+  document.getElementById('apiKeyInput').value = '';
+});
+
+function render(state) {
+  const ov = state.overview || {};
+  const doc = state.doctor || {};
+  const env = state.env || {};
+  const autoEnabled = state.autoEnabled !== false;
+  const providers = Array.isArray(state.providers) ? state.providers : [];
+
+  document.getElementById('masterSwitch').checked = autoEnabled;
+
+  const gw = document.getElementById('gwBadge');
+  gw.className = 'badge ' + (ov.online ? 'ok' : 'err');
+  gw.textContent = ov.online ? 'ONLINE' : 'OFFLINE';
+  document.getElementById('uptimeText').textContent = ov.online ? ('Uptime ' + ov.uptime + 's') : '';
+
+  const eb = document.getElementById('envBadge');
+  eb.className = 'badge ' + (env.envEnabled ? 'ok' : 'warn');
+  eb.textContent = env.envEnabled ? 'ENABLED' : 'DISABLED';
+
+  document.getElementById('verText').textContent = doc.version ? ('v' + doc.version) : '';
+
+  const liveModels = Array.isArray(ov.liveModels) ? ov.liveModels : [];
+  const syncedKeys = Array.isArray(doc.syncedKeys) ? doc.syncedKeys : [];
+  const alerts = [];
+  if (!autoEnabled) {
+    alerts.push('<div class="banner">MoonAGY is OFF. Turn on the switch above to auto-start Gateway and routing.</div>');
+  } else {
+    if (env.envEnabled && !state.processEnvReady) {
+      alerts.push('<div class="banner">Windows routing &amp; <span class="mono">GEMINI_API_KEY</span> are set. Close and reopen Antigravity once to apply.</div>');
+    }
+    if (!ov.online) {
+      alerts.push('<div class="banner err">Gateway is offline. Starting automatically...</div>');
+    }
+  }
+  document.getElementById('alerts').innerHTML = alerts.join('');
+
+  document.getElementById('summaryText').textContent =
+    'Live RAM: ' + liveModels.length + ' | Synced: ' + syncedKeys.length + ' | IDE sync: ' + (doc.ideInSync ? 'OK' : 'Pending');
+
+  document.getElementById('modelsCount').textContent = liveModels.length + ' live / ' + syncedKeys.length + ' synced';
+  const listEl = document.getElementById('modelsList');
+  const rows = [];
+  providers.forEach((p) => {
+    (p.models || []).forEach((m) => {
+      rows.push(
+        '<div class="item"><div><div class="mono">' + esc(m.label || m.id) + '</div><div class="muted">' + esc(p.name || p.id) + '</div></div>' +
+        '<div class="item-actions">' +
+        '<label class="switch" title="' + (m.enabled ? 'Enabled — click to disable' : 'Disabled — click to enable') + '">' +
+        '<input type="checkbox" data-provider="' + esc(p.id) + '" data-model="' + esc(m.id) + '" ' + (m.enabled ? 'checked' : '') + ' />' +
+        '<span class="slider"></span></label>' +
+        '<button class="icon-btn" title="Delete model" data-del-provider="' + esc(p.id) + '" data-del-model="' + esc(m.id) + '">' +
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>' +
+        '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>' +
+        '</div></div>'
+      );
+    });
+  });
+  if (rows.length) {
+    listEl.innerHTML = rows.join('');
+    listEl.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        send('toggleModel', { providerId: cb.dataset.provider, modelId: cb.dataset.model, enabled: cb.checked }, 'Updating model...');
+      });
+    });
+    listEl.querySelectorAll('button[data-del-model]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        send('deleteModel', { providerId: btn.dataset.delProvider, modelId: btn.dataset.delModel }, 'Deleting model...');
+      });
+    });
+  } else if (syncedKeys.length) {
+    listEl.innerHTML = '<div>' + syncedKeys.map((k) => '<span class="chip mono">' + esc(k) + '</span>').join('') + '</div><div class="muted">Start or Restart Gateway to toggle individual models.</div>';
+  } else {
+    listEl.innerHTML = '<div class="muted">No models yet. Open the Connect tab to add one.</div>';
+  }
+
+  const accs = Array.isArray(doc.chatgptAccounts) ? doc.chatgptAccounts : [];
+  document.getElementById('accountsList').innerHTML = accs.length
+    ? accs.map((a) => '<div class="item"><span><b>' + esc(a.email) + '</b> (' + esc(a.planType) + ')</span><span class="badge ok">' + esc(a.status) + '</span></div>').join('')
+    : '<div class="muted">No ChatGPT accounts connected.</div>';
+}
+
+window.addEventListener('message', (ev) => {
+  const msg = ev.data || {};
+  if (msg.type === 'state') {
+    if (msg.isAuto && busy) return;
+    if (msg.state) render(msg.state);
+    if (!msg.isAuto) {
+      setBusy(false, msg.toast || '', Boolean(msg.isErr));
+    }
+  }
+});
+
+send('loadState', {}, 'Loading...');
+</script>
+</body>
+</html>`;
+}
+
+function activate(context) {
+  const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  statusBarItem.command = 'moonagy.open';
+  statusBarItem.text = '$(server) MoonAGY';
+  statusBarItem.show();
+
+  const provider = new MoonAgyViewProvider(statusBarItem, context);
+
+  const statusTimer = setInterval(() => {
+    getState(context).then((s) => provider.updateStatusBar(s)).catch(() => {});
+  }, 15000);
+
+  context.subscriptions.push(
+    statusBarItem,
+    { dispose: () => clearInterval(statusTimer) },
+    vscode.window.registerWebviewViewProvider('moonagyView', provider),
+    vscode.commands.registerCommand('moonagy.open', () => {
+      vscode.commands.executeCommand('moonagyView.focus');
+    }),
+    vscode.commands.registerCommand('moonagy.restartGateway', async () => {
+      try {
+        await ensureReady(context, true);
+        await restartGateway();
+        await provider.pushState('MoonAGY Gateway restarted!');
+        vscode.window.showInformationMessage('MoonAGY: Gateway restarted.');
+      } catch (err) {
+        vscode.window.showErrorMessage(`MoonAGY: ${err && err.message ? err.message : String(err)}`);
+      }
+    }),
+  );
+
+  ensureReady(context)
+    .then(() => getState(context))
+    .then((s) => provider.updateStatusBar(s))
+    .catch(() => {});
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate };

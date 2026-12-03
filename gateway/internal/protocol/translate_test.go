@@ -1,0 +1,492 @@
+package protocol
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"moonagy/internal/config"
+)
+
+func TestGeminiToAnthropicRequestTranslation(t *testing.T) {
+	model := config.ModelConfig{
+		ID:            "MiniMax-M3.1-Flash",
+		SupportsTools: true,
+		Reasoning:     true,
+		MaxTokens:     512000,
+		DefaultMaxOut: 32768,
+		Thinking: config.ThinkingConfig{
+			Mode:         "anthropic-adaptive",
+			Efforts:      []string{"minimal", "low", "medium", "high", "xhigh", "max"},
+			DefaultLevel: "high",
+		},
+	}
+
+	req := &GeminiRequest{
+		SystemInstruction: &GeminiContent{
+			Parts: []GeminiPart{{Text: "You are a helpful engineer."}},
+		},
+		Tools: []GeminiTool{{
+			FunctionDeclarations: []GeminiFunctionDeclaration{{
+				Name:        "read_file",
+				Description: "Read a file",
+				Parameters: map[string]any{
+					"type": "OBJECT",
+					"properties": map[string]any{
+						"path": map[string]any{"type": "STRING"},
+					},
+					"required": []any{"path"},
+				},
+			}},
+		}},
+		Contents: []GeminiContent{
+			{Role: "user", Parts: []GeminiPart{{Text: "Read main.go"}}},
+			{Role: "model", Parts: []GeminiPart{
+				{Text: "Let me check", Thought: true, ThoughtSignature: EncodeThoughtSignature("sig_abc")},
+				{FunctionCall: &GeminiFunctionCall{Name: "read_file", Args: map[string]any{"path": "main.go"}}},
+			}},
+			{Role: "user", Parts: []GeminiPart{
+				{FunctionResponse: &GeminiFunctionResponse{Name: "read_file", Response: map[string]any{"output": "package main"}}},
+			}},
+		},
+		GenerationConfig: &GeminiGenConfig{
+			ThinkingConfig: &GeminiThinkingConfig{ThinkingLevel: "LOW"},
+		},
+	}
+
+	out, err := GeminiToAnthropic(req, TranslateOptions{
+		Model:       model,
+		Stream:      true,
+		PromptCache: true,
+	})
+	if err != nil {
+		t.Fatalf("GeminiToAnthropic error: %v", err)
+	}
+	if out.Model != "MiniMax-M3.1-Flash" {
+		t.Fatalf("unexpected model %q", out.Model)
+	}
+	if len(out.System) != 1 || out.System[0].CacheControl == nil {
+		t.Fatalf("expected system block with cache_control")
+	}
+	if len(out.Tools) != 1 || out.Tools[0].InputSchema["type"] != "object" {
+		t.Fatalf("expected normalized lowercase schema, got %+v", out.Tools)
+	}
+	if out.Thinking == nil || out.Thinking.Type != "adaptive" || out.OutputConfig == nil || out.OutputConfig.Effort != "low" {
+		t.Fatalf("unexpected thinking config: %+v / %+v", out.Thinking, out.OutputConfig)
+	}
+	// Verify correlated tool_use ID and tool_result ID
+	toolUseID := out.Messages[1].Content[1].ID
+	toolResID := out.Messages[2].Content[0].ToolUseID
+	if toolUseID == "" || toolUseID != toolResID {
+		t.Fatalf("tool IDs did not correlate: %q vs %q", toolUseID, toolResID)
+	}
+	// Verify dual-breakpoint sliding cache on both user turns
+	if out.Messages[0].Content[0].CacheControl == nil || out.Messages[2].Content[0].CacheControl == nil {
+		t.Fatalf("expected dual-breakpoint cache_control on last 2 user messages")
+	}
+
+	// Verify SkipCache omits all cache_control markers (background guard)
+	bgOut, err := GeminiToAnthropic(req, TranslateOptions{
+		Model:          model,
+		Stream:         false,
+		PromptCache:    true,
+		SkipCache:      true,
+		EffortOverride: "minimal",
+	})
+	if err != nil {
+		t.Fatalf("SkipCache translate: %v", err)
+	}
+	if bgOut.System[0].CacheControl != nil || bgOut.Messages[2].Content[0].CacheControl != nil {
+		t.Fatalf("expected SkipCache to omit all cache_control breakpoints")
+	}
+}
+
+func TestStreamAnthropicToGemini(t *testing.T) {
+	sse := strings.Join([]string{
+		`event: message_start`,
+		`data: {"type":"message_start","message":{"id":"msg_123","usage":{"input_tokens":100,"cache_read_input_tokens":80}}}`,
+		``,
+		`event: content_block_start`,
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}`,
+		``,
+		`event: content_block_delta`,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Step 1"}}`,
+		``,
+		`event: content_block_start`,
+		`data: {"type":"content_block_start","index":1,"content_block":{"type":"text"}}`,
+		``,
+		`event: content_block_delta`,
+		`data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hello world"}}`,
+		``,
+		`event: content_block_start`,
+		`data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"ls"}}`,
+		``,
+		`event: content_block_delta`,
+		`data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"/tmp\"}"}}`,
+		``,
+		`event: content_block_stop`,
+		`data: {"type":"content_block_stop","index":2}`,
+		``,
+		`event: message_delta`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":42}}`,
+		``,
+		`event: message_stop`,
+		`data: {"type":"message_stop"}`,
+		``,
+	}, "\n")
+
+	var chunks []*GeminiResponse
+	usage, err := StreamAnthropicToGemini(strings.NewReader(sse), "minimax/MiniMax-M3.1-Flash", func(c *GeminiResponse) error {
+		chunks = append(chunks, c)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("StreamAnthropicToGemini: %v", err)
+	}
+	if len(chunks) != 4 {
+		t.Fatalf("expected 4 gemini chunks (thought, text, tool_call, stop), got %d", len(chunks))
+	}
+	if !chunks[0].Candidates[0].Content.Parts[0].Thought {
+		t.Fatalf("expected first chunk to be thought")
+	}
+	if chunks[1].Candidates[0].Content.Parts[0].Text != "Hello world" {
+		t.Fatalf("unexpected text chunk")
+	}
+	fc := chunks[2].Candidates[0].Content.Parts[0].FunctionCall
+	if fc == nil || fc.Name != "ls" || fc.Args["path"] != "/tmp" {
+		t.Fatalf("unexpected tool call chunk: %+v", fc)
+	}
+	if usage.CacheReadTokens != 80 || usage.OutputTokens != 42 {
+		t.Fatalf("unexpected usage: %+v", usage)
+	}
+	final := chunks[3]
+	if final.UsageMetadata == nil || final.UsageMetadata.CachedContentTokenCount != 80 {
+		t.Fatalf("expected cached token count in final chunk: %+v", final.UsageMetadata)
+	}
+}
+
+func TestDecodeToolArgs(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want map[string]any
+	}{
+		{"null literal", "null", map[string]any{}},
+		{"null padded", "  null\n", map[string]any{}},
+		{"empty", "", map[string]any{}},
+		{"malformed", "{not json", map[string]any{}},
+		{"object", `{"Path":"/tmp"}`, map[string]any{"Path": "/tmp"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := decodeToolArgs(tc.raw)
+			if got == nil {
+				t.Fatalf("decodeToolArgs(%q) returned nil; must be a non-nil object", tc.raw)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("decodeToolArgs(%q) = %+v, want %+v", tc.raw, got, tc.want)
+			}
+			for k, v := range tc.want {
+				if got[k] != v {
+					t.Fatalf("decodeToolArgs(%q)[%q] = %v, want %v", tc.raw, k, got[k], v)
+				}
+			}
+		})
+	}
+}
+
+func TestStreamAnthropicToGeminiNullToolArgs(t *testing.T) {
+	sse := strings.Join([]string{
+		`data: {"type":"message_start","message":{"id":"msg_n","usage":{"input_tokens":10}}}`,
+		``,
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_n","name":"read_file"}}`,
+		``,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"null"}}`,
+		``,
+		`data: {"type":"content_block_stop","index":0}`,
+		``,
+		`data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}`,
+		``,
+		`data: {"type":"message_stop"}`,
+		``,
+	}, "\n")
+	var chunks []*GeminiResponse
+	if _, err := StreamAnthropicToGemini(strings.NewReader(sse), "qwen/qwen4-max", func(c *GeminiResponse) error {
+		chunks = append(chunks, c)
+		return nil
+	}); err != nil {
+		t.Fatalf("StreamAnthropicToGemini: %v", err)
+	}
+	var fc *GeminiFunctionCall
+	for _, c := range chunks {
+		for _, p := range c.Candidates[0].Content.Parts {
+			if p.FunctionCall != nil {
+				fc = p.FunctionCall
+			}
+		}
+	}
+	if fc == nil {
+		t.Fatal("expected a tool call chunk")
+	}
+	if fc.Args == nil {
+		t.Fatal("tool args must be a JSON object, got nil (serializes as null)")
+	}
+	b, err := json.Marshal(fc)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(b), `"args":null`) {
+		t.Fatalf("args serialized as null: %s", b)
+	}
+}
+
+func TestThoughtSignaturesAreValidBase64(t *testing.T) {
+	// Matches google.golang.org/genai.Part where ThoughtSignature is []byte
+	// (protobuf bytes), which encoding/json unmarshals as standard base64.
+	type strictGeminiResponse struct {
+		Candidates []struct {
+			Content *struct {
+				Parts []struct {
+					Text             string              `json:"text,omitempty"`
+					Thought          bool                `json:"thought,omitempty"`
+					ThoughtSignature []byte              `json:"thoughtSignature,omitempty"`
+					FunctionCall     *GeminiFunctionCall `json:"functionCall,omitempty"`
+				} `json:"parts"`
+			} `json:"content,omitempty"`
+		} `json:"candidates,omitempty"`
+	}
+
+	assertStrict := func(t *testing.T, label string, resp *GeminiResponse) strictGeminiResponse {
+		t.Helper()
+		b, err := json.Marshal(resp)
+		if err != nil {
+			t.Fatalf("%s: marshal: %v", label, err)
+		}
+		var out strictGeminiResponse
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("%s: strict []byte unmarshal failed (%v) for payload: %s", label, err, b)
+		}
+		return out
+	}
+
+	validB64Sig := base64.StdEncoding.EncodeToString([]byte("official-anthropic-sig"))
+
+	// 1. Anthropic unary (official base64 sig, non-base64 custom sig, and tool_use placeholder)
+	aResp, _ := AnthropicUnaryToGemini(&AnthropicResponse{
+		ID:         "msg_u1",
+		StopReason: "tool_use",
+		Content: []AnthropicContentBlock{
+			{Type: "thinking", Thinking: "t1", Signature: validB64Sig},
+			{Type: "thinking", Thinking: "t2", Signature: "sig_custom_1"},
+			{Type: "tool_use", ID: "toolu_1", Name: "update_steps", Input: map[string]any{"steps": []any{}}},
+		},
+	}, "2tocom-qwen4-max/qwen4-max")
+	strictA := assertStrict(t, "AnthropicUnary", aResp)
+	if len(strictA.Candidates[0].Content.Parts[0].ThoughtSignature) != 0 || DefaultReplayCache.lookupThinking("t1") != validB64Sig {
+		t.Fatal("Anthropic unary should cache raw signature without emitting it")
+	}
+	if string(strictA.Candidates[0].Content.Parts[2].ThoughtSignature) != rawPlaceholderThoughtSignature {
+		t.Fatalf("AnthropicUnary tool placeholder decoded to %q", strictA.Candidates[0].Content.Parts[2].ThoughtSignature)
+	}
+	cachedThought, err := GeminiToAnthropic(&GeminiRequest{Contents: []GeminiContent{{Role: "user", Parts: []GeminiPart{{Text: "go"}}}, {Role: "model", Parts: []GeminiPart{{Text: "t1", Thought: true}}}}}, TranslateOptions{ReplayCache: DefaultReplayCache, Model: config.ModelConfig{ID: "anthropic/test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restoredSig string
+	for _, msg := range cachedThought.Messages {
+		for _, block := range msg.Content {
+			if block.Type == "thinking" {
+				restoredSig = block.Signature
+			}
+		}
+	}
+	if restoredSig != validB64Sig {
+		t.Fatalf("cached thinking signature roundtrip = %q, want %q", restoredSig, validB64Sig)
+	}
+
+	// 2. Anthropic stream (split signature_delta across 2 chunks + tool_use)
+	anthropicSSE := strings.Join([]string{
+		`data: {"type":"message_start","message":{"id":"msg_s1","usage":{"input_tokens":50}}}`,
+		``,
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}`,
+		``,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"reasoning"}}`,
+		``,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig_par"}}`,
+		``,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"tial_2"}}`,
+		``,
+		`data: {"type":"content_block_stop","index":0}`,
+		``,
+		`data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_2","name":"run_command"}}`,
+		``,
+		`data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"cmd\":\"ls\"}"}}`,
+		``,
+		`data: {"type":"content_block_stop","index":1}`,
+		``,
+		`data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":20}}`,
+		``,
+		`data: {"type":"message_stop"}`,
+		``,
+	}, "\n")
+	var aChunks []*GeminiResponse
+	if _, err := StreamAnthropicToGemini(strings.NewReader(anthropicSSE), "2tocom-qwen4-max/qwen4-max", func(c *GeminiResponse) error {
+		aChunks = append(aChunks, c)
+		return nil
+	}); err != nil {
+		t.Fatalf("StreamAnthropicToGemini: %v", err)
+	}
+	var sawSigChunk, sawPlaceholder bool
+	for _, ch := range aChunks {
+		strict := assertStrict(t, "AnthropicStream", ch)
+		for _, cand := range strict.Candidates {
+			if cand.Content == nil {
+				continue
+			}
+			for _, p := range cand.Content.Parts {
+				if p.Thought && len(p.ThoughtSignature) > 0 {
+					sawSigChunk = true
+				}
+
+				if p.FunctionCall != nil {
+					if string(p.ThoughtSignature) != rawPlaceholderThoughtSignature {
+						t.Fatalf("AnthropicStream tool placeholder decoded to %q, want %q", p.ThoughtSignature, rawPlaceholderThoughtSignature)
+					}
+					sawPlaceholder = true
+				}
+			}
+		}
+	}
+	if sawSigChunk || !sawPlaceholder || DefaultReplayCache.lookupThinking("reasoning") != "sig_partial_2" {
+		t.Fatalf("expected no synthetic signature, cached stream signature, and placeholder tool call (sig=%v placeholder=%v)", sawSigChunk, sawPlaceholder)
+	}
+
+	// 3. OpenAI chat completions unary + stream
+	oUnary, _ := OpenAIUnaryToGemini(&OpenAIResponse{
+		ID: "chatcmpl_1",
+		Choices: []OpenAIChoice{{
+			FinishReason: "tool_calls",
+			Message: &OpenAIRespMsg{
+				ToolCalls: []OpenAIToolCall{{
+					ID:       "call_1",
+					Type:     "function",
+					Function: OpenAIFunctionCall{Name: "read_file", Arguments: `{"path":"a.go"}`},
+				}},
+			},
+		}},
+	}, "openai/gpt-5")
+	strictO := assertStrict(t, "OpenAIUnary", oUnary)
+	if string(strictO.Candidates[0].Content.Parts[0].ThoughtSignature) != rawPlaceholderThoughtSignature {
+		t.Fatalf("OpenAIUnary placeholder decoded to %q", strictO.Candidates[0].Content.Parts[0].ThoughtSignature)
+	}
+
+	openAISSE := strings.Join([]string{
+		`data: {"id":"chatcmpl_2","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"b.go\"}"}}]}}]}`,
+		`data: {"id":"chatcmpl_2","choices":[{"finish_reason":"tool_calls","delta":{}}]}`,
+		`data: [DONE]`,
+	}, "\n")
+	if _, err := StreamOpenAIToGemini(strings.NewReader(openAISSE), "openai/gpt-5", func(c *GeminiResponse) error {
+		strict := assertStrict(t, "OpenAIStream", c)
+		for _, cand := range strict.Candidates {
+			if cand.Content == nil {
+				continue
+			}
+			for _, p := range cand.Content.Parts {
+				if p.FunctionCall != nil && string(p.ThoughtSignature) != rawPlaceholderThoughtSignature {
+					t.Fatalf("OpenAIStream placeholder decoded to %q", p.ThoughtSignature)
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("StreamOpenAIToGemini: %v", err)
+	}
+
+	// 4. OpenAI Responses unary + stream (official with encrypted reasoning & non-official placeholder)
+	rObjOfficial := &ResponsesObject{
+		ID:     "resp_1",
+		Status: "completed",
+		Output: []json.RawMessage{
+			json.RawMessage(`{"type":"reasoning","id":"rs_1","encrypted_content":"enc_abc"}`),
+			json.RawMessage(`{"type":"function_call","call_id":"call_r1","name":"read_file","arguments":"{\"path\":\"go.mod\"}"}`),
+		},
+	}
+	rUnaryOff, _, err := ResponsesUnaryToGemini(rObjOfficial, "openai/gpt-5.4", true)
+	if err != nil {
+		t.Fatalf("ResponsesUnaryToGemini official: %v", err)
+	}
+	assertStrict(t, "ResponsesUnaryOfficial", rUnaryOff)
+
+	rUnaryThirdParty, _, err := ResponsesUnaryToGemini(rObjOfficial, "custom/gpt-5.4", false)
+	if err != nil {
+		t.Fatalf("ResponsesUnaryToGemini non-official: %v", err)
+	}
+	strictR3 := assertStrict(t, "ResponsesUnaryNonOfficial", rUnaryThirdParty)
+	if string(strictR3.Candidates[0].Content.Parts[0].ThoughtSignature) != rawPlaceholderThoughtSignature {
+		t.Fatalf("ResponsesUnary non-official placeholder decoded to %q", strictR3.Candidates[0].Content.Parts[0].ThoughtSignature)
+	}
+
+	responsesSSE := strings.Join([]string{
+		`data: {"type":"response.completed","response":{"id":"resp_2","status":"completed","output":[{"type":"function_call","call_id":"call_r2","name":"read_file","arguments":"{\"path\":\"go.mod\"}"}]}}`,
+		`data: [DONE]`,
+	}, "\n")
+	if _, err := StreamResponsesToGemini(strings.NewReader(responsesSSE), "custom/gpt-5.4", false, func(c *GeminiResponse) error {
+		strict := assertStrict(t, "ResponsesStreamNonOfficial", c)
+		for _, cand := range strict.Candidates {
+			if cand.Content == nil {
+				continue
+			}
+			for _, p := range cand.Content.Parts {
+				if p.FunctionCall != nil && string(p.ThoughtSignature) != rawPlaceholderThoughtSignature {
+					t.Fatalf("ResponsesStream placeholder decoded to %q", p.ThoughtSignature)
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("StreamResponsesToGemini: %v", err)
+	}
+}
+
+func TestThoughtSignatureRoundTrip(t *testing.T) {
+	officialSig := base64.StdEncoding.EncodeToString([]byte("anthropic-official-opaque-blob"))
+	encodedOfficial := EncodeThoughtSignature(officialSig)
+	if _, err := base64.StdEncoding.DecodeString(encodedOfficial); err != nil {
+		t.Fatalf("encoded official sig %q is not valid standard base64: %v", encodedOfficial, err)
+	}
+	if got := DecodeAnthropicThoughtSignature(encodedOfficial); got != officialSig {
+		t.Fatalf("official base64 signature should round-trip unchanged, got %q, want %q", got, officialSig)
+	}
+
+	rawCustom := "sig_abc-123:xyz"
+	encodedCustom := EncodeThoughtSignature(rawCustom)
+	if _, err := base64.StdEncoding.DecodeString(encodedCustom); err != nil {
+		t.Fatalf("encoded custom sig %q is not valid standard base64: %v", encodedCustom, err)
+	}
+	if got := DecodeAnthropicThoughtSignature(encodedCustom); got != rawCustom {
+		t.Fatalf("round-trip custom sig = %q, want %q", got, rawCustom)
+	}
+
+	// Foreign Gemini native signature (valid base64 without agy-anthropic-sig-v1: prefix)
+	// must be stripped so switching from Gemini -> Claude mid-thread never 400s.
+	foreignGeminiSig := base64.StdEncoding.EncodeToString([]byte("google-gemini-protobuf-blob"))
+	if got := DecodeAnthropicThoughtSignature(foreignGeminiSig); got != "" {
+		t.Fatalf("foreign Gemini signature should strip to empty for Anthropic, got %q", got)
+	}
+
+	if got := DecodeAnthropicThoughtSignature(PlaceholderThoughtSignature); got != "" {
+		t.Fatalf("base64 placeholder should strip to empty, got %q", got)
+	}
+	if got := DecodeAnthropicThoughtSignature(rawPlaceholderThoughtSignature); got != "" {
+		t.Fatalf("raw placeholder should strip to empty, got %q", got)
+	}
+
+	responsesSig := encodeResponsesReplaySig(
+		json.RawMessage(`{"type":"function_call","call_id":"c1","name":"ls","arguments":"{}"}`),
+		[]json.RawMessage{json.RawMessage(`{"type":"reasoning","id":"rs_1","encrypted_content":"enc"}`)},
+	)
+	if got := DecodeAnthropicThoughtSignature(responsesSig); got != "" {
+		t.Fatalf("OpenAI Responses replay sig should strip for Anthropic, got %q", got)
+	}
+}
