@@ -564,13 +564,13 @@ function getHtml() {
 <style>
   * { box-sizing: border-box; }
   body {
-    margin: 0; padding: 10px;
+    margin: 0; padding: 2px 8px 8px;
     color: var(--vscode-foreground);
     background: var(--vscode-sideBar-background);
     font-family: var(--vscode-font-family);
     font-size: 12px; line-height: 1.45;
   }
-  .wrap { display: grid; gap: 10px; }
+  .wrap { display: grid; gap: 5px; }
   .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
   .badge {
     padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700;
@@ -579,10 +579,10 @@ function getHtml() {
   .ok { color: #5ec269; border-color: rgba(94, 194, 105, 0.45); }
   .err { color: var(--vscode-errorForeground, #f48771); border-color: rgba(244, 135, 113, 0.45); }
   .warn { color: #e2b93b; border-color: rgba(226, 185, 59, 0.45); }
-  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 6px; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 2px; }
   .tab {
     background: transparent; color: var(--vscode-descriptionForeground);
-    border: 1px solid transparent; border-radius: 4px; padding: 4px 8px; cursor: pointer; font-size: 11px;
+    border: 1px solid transparent; border-radius: 4px; padding: 2px 7px; cursor: pointer; font-size: 11px;
   }
   .tab.active {
     color: var(--vscode-foreground);
@@ -591,7 +591,7 @@ function getHtml() {
   .card {
     border: 1px solid var(--vscode-panel-border);
     background: var(--vscode-editor-background);
-    border-radius: 6px; padding: 10px; display: grid; gap: 8px;
+    border-radius: 6px; padding: 7px; display: grid; gap: 5px;
   }
   .title { font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
   .muted { color: var(--vscode-descriptionForeground); font-size: 11px; }
@@ -670,7 +670,8 @@ function getHtml() {
     border: 1px solid var(--vscode-panel-border); margin: 2px 3px 2px 0;
   }
   .hidden { display: none; }
-  .toast { min-height: 16px; font-size: 11px; }
+  .toast { font-size: 11px; }
+  #alerts:empty, .toast:empty { display: none; }
 </style>
 </head>
 <body>
