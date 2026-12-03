@@ -322,6 +322,13 @@ async function chatgptRequest(action, body = null) {
   return result.data;
 }
 
+function accountsByPriority(accounts) {
+  return (Array.isArray(accounts) ? accounts : [])
+    .map((account, index) => ({ account, priority: account.priority > 0 ? account.priority : 1000 + index }))
+    .sort((a, b) => a.priority - b.priority || Number(Boolean(b.account.active)) - Number(Boolean(a.account.active)))
+    .map(({ account }) => account);
+}
+
 async function getState(context) {
   const autoEnabled = context ? context.globalState.get('moonagy.autoEnabled', true) : true;
   const [overview, doctor, env, providers, chatgpt] = await Promise.all([
@@ -332,7 +339,7 @@ async function getState(context) {
     chatgptRequest('accounts').catch(() => null),
   ]);
   return {
-    chatgpt,
+    chatgpt: chatgpt ? { ...chatgpt, accounts: accountsByPriority(chatgpt.accounts) } : null,
     gatewayUrl: GATEWAY,
     autoEnabled,
     processEnvReady: isProcessEnvReady(),
@@ -504,6 +511,20 @@ class MoonAgyViewProvider {
             await this.pushState('ChatGPT account updated.');
             break;
           }
+          case 'chatgptMove': {
+            if (msg.direction !== 'up' && msg.direction !== 'down') throw new Error('Invalid move direction');
+            const current = await chatgptRequest('accounts');
+            const order = accountsByPriority(current.accounts).map((a) => a.id);
+            const from = order.indexOf(msg.accountId);
+            const to = from + (msg.direction === 'up' ? -1 : 1);
+            if (from < 0) throw new Error('ChatGPT account not found');
+            if (to >= 0 && to < order.length) {
+              [order[from], order[to]] = [order[to], order[from]];
+              await chatgptRequest('reorder', { order });
+            }
+            await this.pushState('Account priority saved.');
+            break;
+          }
           case 'chatgptPool': {
             if (!['fill-first', 'round-robin'].includes(msg.strategy)) throw new Error('Invalid pool strategy');
             const current = await chatgptRequest('accounts');
@@ -631,6 +652,12 @@ function getHtml() {
   }
   .item-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .account-name { overflow-wrap: anywhere; }
+  .account-row { flex-wrap: wrap; gap: 4px 6px; }
+  .account-row .account-name { flex: 1 1 100px; min-width: 0; }
+  .account-row .item-actions { gap: 3px; margin-left: auto; }
+  .account-row .icon-btn { width: 22px; height: 24px; }
+  .account-move svg { pointer-events: none; }
+  .account-move:hover:not(:disabled) { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); border-color: transparent; }
   .account-active { color: var(--vscode-charts-yellow, #e5b648); }
   .account-active[aria-pressed="true"]:disabled { opacity: 1; }
   .account-activate:hover:not(:disabled) { color: var(--vscode-charts-yellow, #e5b648); background: var(--vscode-toolbar-hoverBackground); border-color: transparent; }
@@ -728,7 +755,7 @@ function getHtml() {
           <button type="button" class="btn" data-strategy="round-robin" aria-pressed="false">Round robin</button>
         </div>
       </div>
-      <div class="muted">To use only one account, switch off the others. Making an account active does not exclude the rest.</div>
+      <div class="muted">Use ↑ and ↓ to set priority. Fill first tries the top available account first; this does not override an account pinned to a provider.</div>
       <div class="btns">
         <button id="btnChatgptLogin" class="btn primary">Sign in with ChatGPT</button>
       </div>
@@ -905,10 +932,13 @@ function render(state) {
   const chatgpt = state.chatgpt;
   const accs = Array.isArray(chatgpt?.accounts) ? chatgpt.accounts : [];
   const list = document.getElementById('accountsList');
-  const markup = accs.length ? accs.map((a) => {
+  const markup = accs.length ? accs.map((a, index) => {
     const id = esc(a.id);
-    return '<div class="item"><div class="account-name"><b>' + esc(a.email || a.id) + '</b><div class="muted">' + esc(a.planType || a.status) + (a.active && !a.disabled ? ' · Active' : '') + '</div></div>' +
-      '<div class="item-actions"><label class="switch"><input type="checkbox" aria-label="Enable ' + esc(a.email || a.id) + '" data-toggle="' + id + '" ' + (!a.disabled ? 'checked' : '') + '><span class="slider"></span></label>' +
+    const move = (direction, label, icon, locked) => '<button type="button" class="icon-btn account-move" title="' + label + '" aria-label="' + label + '" data-action="chatgptMove" data-account="' + id + '" data-direction="' + direction + '" data-locked="' + locked + '" ' + (locked ? 'disabled' : '') + '>' + icon + '</button>';
+    const chevron = (d) => '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="' + d + '"/></svg>';
+    const arrows = accs.length > 1 ? move('up', 'Move up', chevron('M3 7.5 6 4.5 9 7.5'), index === 0) + move('down', 'Move down', chevron('M3 4.5 6 7.5 9 4.5'), index === accs.length - 1) : '';
+    return '<div class="item account-row"><div class="account-name"><b>' + esc(a.email || a.id) + '</b><div class="muted">' + esc(a.planType || a.status) + (a.active && !a.disabled ? ' · Active' : '') + '</div></div>' +
+      '<div class="item-actions">' + arrows + '<label class="switch"><input type="checkbox" aria-label="Enable ' + esc(a.email || a.id) + '" data-toggle="' + id + '" ' + (!a.disabled ? 'checked' : '') + '><span class="slider"></span></label>' +
       '<button type="button" class="icon-btn account-activate ' + (a.active && !a.disabled ? 'account-active' : '') + '" title="' + (a.disabled ? 'Enable account first' : a.active ? 'Active account' : 'Make active') + '" aria-label="Make active" aria-pressed="' + Boolean(a.active && !a.disabled) + '" data-action="chatgptActivate" data-account="' + id + '" data-locked="' + Boolean(a.active || a.disabled) + '" ' + (a.active || a.disabled ? 'disabled' : '') + '><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="' + (a.active && !a.disabled ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="2"><path d="m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z"/></svg></button>' +
       '<button type="button" class="icon-btn" title="Remove account" aria-label="Remove account" data-action="chatgptRemove" data-account="' + id + '"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 4v6m4-6v6"/></svg></button></div></div>';
   }).join('') : chatgpt ? 'No ChatGPT accounts connected.' : 'ChatGPT accounts are unavailable. Check the Gateway.';
@@ -920,7 +950,7 @@ function render(state) {
       el.checked = el.defaultChecked;
       send('chatgptToggle', { accountId: el.dataset.toggle, enabled });
     }));
-    list.querySelectorAll('[data-action]').forEach((el) => el.addEventListener('click', () => send(el.dataset.action, { accountId: el.dataset.account })));
+    list.querySelectorAll('[data-action]').forEach((el) => el.addEventListener('click', () => send(el.dataset.action, { accountId: el.dataset.account, direction: el.dataset.direction })));
   }
   document.getElementById('poolSettings').classList.toggle('hidden', accs.length < 2);
   document.querySelectorAll('[data-strategy]').forEach((el) => {
