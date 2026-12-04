@@ -62,7 +62,7 @@ Sau khi cài xong, vào Antigravity IDE nhấn **`Ctrl+Shift+P`** → **`Develop
 - Hiển thị toàn bộ provider và danh sách model đang chạy.
 - Tích chọn / bỏ chọn checkbox cạnh từng model để bật/tắt nhanh và tự động đồng bộ lại với Antigravity.
 
-### 3. Tab `Kết nối`
+### Kết nối trong tab `Overview`
 - **ChatGPT Subscription (Free / Plus / Pro)**:
   1. Bấm **Đăng nhập ChatGPT** → đăng nhập trên trình duyệt vừa mở.
   2. MoonAGY tự theo dõi đăng nhập; khi hoàn tất sẽ tự kéo danh sách model (`gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, ...) và khởi động lại Gateway. (Hoặc bấm **Lấy & thêm models** bất cứ lúc nào.)

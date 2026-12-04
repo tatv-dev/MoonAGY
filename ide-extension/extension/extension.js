@@ -78,7 +78,6 @@ async function fetchOverview(timeoutMs = 2500) {
     const d = res.data || {};
     return {
       online: true,
-      uptime: Number(d.uptimeSec ?? d.uptime ?? 0),
       liveModels: Array.isArray(d.models) ? d.models : [],
       health: Array.isArray(d.health) ? d.health : [],
       inFlight: Number(d.inFlight || 0),
@@ -292,18 +291,30 @@ async function startChatgptLogin(provider) {
   const prevSnap = await getChatgptSnapshot();
   const ov = await fetchOverview(1200);
   if (!ov.online) await startGateway();
-  const res = await httpJson('/api/v1/chatgpt/signin', 'POST', {}, 15000);
-  const authUrl = res.data && (res.data.authUrl || res.data.url);
-  if (authUrl) {
-    watchChatgptLoginAndSync(prevSnap, provider);
-    await vscode.env.openExternal(vscode.Uri.parse(authUrl));
-    return 'Browser opened for ChatGPT sign-in. Models will auto-sync once complete.';
+  const signinStatus = async () => (await chatgptRequest('signin/status')).status;
+  const pending = (st) => st?.status === 'starting' || st?.status === 'pending';
+  let status = await signinStatus();
+  if (!pending(status)) {
+    const res = await httpJson('/api/v1/chatgpt/signin', 'POST', {}, 15000);
+    status = res.data?.status;
+    if (!res.ok && !(res.status === 409 && pending(status))) {
+      throw new Error(res.data?.error || `Could not start ChatGPT sign-in (HTTP ${res.status})`);
+    }
   }
-  const term = vscode.window.createTerminal('MoonAGY ChatGPT Login');
-  term.show();
-  term.sendText(`"${BIN_PATH}" chatgpt login`);
-  watchChatgptLoginAndSync(prevSnap, provider);
-  return 'Opened Terminal running moonagy chatgpt login.';
+  for (let i = 0; i < 20 && pending(status) && !status.loginUrl; i += 1) {
+    await sleep(250);
+    status = await signinStatus();
+  }
+  if (status?.status === 'success') return 'ChatGPT sign-in is already complete.';
+  if (status?.status !== 'pending' || !status.loginUrl) {
+    throw new Error(status?.error || 'ChatGPT sign-in is not ready. Try again in a moment.');
+  }
+  if (!await vscode.env.openExternal(vscode.Uri.parse(status.loginUrl))) {
+    throw new Error('Could not open the ChatGPT sign-in page. Click + to retry.');
+  }
+  provider.stopChatgptWatch?.();
+  provider.stopChatgptWatch = watchChatgptLoginAndSync(prevSnap, provider);
+  return 'Browser opened for ChatGPT sign-in. Models will auto-sync once complete.';
 }
 
 function isProcessEnvReady() {
@@ -661,10 +672,7 @@ function getHtml() {
   .account-active { color: var(--vscode-charts-yellow, #e5b648); }
   .account-active[aria-pressed="true"]:disabled { opacity: 1; }
   .account-activate:hover:not(:disabled) { color: var(--vscode-charts-yellow, #e5b648); background: var(--vscode-toolbar-hoverBackground); border-color: transparent; }
-  .segments { display: flex; flex-wrap: wrap; gap: 4px; }
-  .segments .btn { flex: 1 0 auto; }
-  .segments .btn[aria-pressed="true"] { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
-  .icon-btn:focus-visible, .segments .btn:focus-visible, .switch input:focus-visible + .slider { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  .icon-btn:focus-visible, .switch input:focus-visible + .slider { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
   .switch { position: relative; display: inline-block; width: 32px; height: 18px; cursor: pointer; }
   .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
   .slider {
@@ -705,9 +713,7 @@ function getHtml() {
 <div class="wrap">
   <div class="head">
     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-      <b>MoonAGY</b>
       <span id="gwBadge" class="badge">...</span>
-      <span id="uptimeText" class="muted"></span>
     </div>
     <label class="switch" title="Turn MoonAGY ON/OFF (auto-manages Gateway, Windows Env & Sync)">
       <input id="masterSwitch" type="checkbox" checked />
@@ -718,7 +724,6 @@ function getHtml() {
   <div class="tabs">
     <button class="tab active" data-tab="overview">Overview</button>
     <button class="tab" data-tab="models">Models</button>
-    <button class="tab" data-tab="connect">Connect</button>
   </div>
 
   <div id="alerts"></div>
@@ -736,29 +741,21 @@ function getHtml() {
         <button id="btnRestart" class="btn">Restart Gateway</button>
       </div>
     </div>
-  </div>
 
-  <div id="tab-models" class="wrap hidden">
     <div class="card">
-      <div class="title"><span>Models</span><span id="modelsCount" class="muted"></span></div>
-      <div id="modelsList" class="list"></div>
-    </div>
-  </div>
-
-  <div id="tab-connect" class="wrap hidden">
-    <div class="card">
-      <div class="title"><span>ChatGPT Subscription</span></div>
-      <div id="accountsList" class="list muted">Loading accounts...</div>
-      <div id="poolSettings" class="field hidden">Account selection
-        <div class="segments" role="group" aria-label="Account selection strategy">
-          <button type="button" class="btn" data-strategy="fill-first" aria-pressed="false">Fill first</button>
-          <button type="button" class="btn" data-strategy="round-robin" aria-pressed="false">Round robin</button>
+      <div class="title">
+        <span>ChatGPT Subscription</span>
+        <div class="item-actions">
+          <button type="button" id="poolSettings" class="icon-btn account-move hidden" aria-label="Account selection">
+            <svg id="fillFirstIcon" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4h10M3 8h7M3 12h4"/></svg>
+            <svg id="roundRobinIcon" class="hidden" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h11m-3-3 3 3-3 3M14 11H3m3-3-3 3 3 3"/></svg>
+          </button>
+        <button type="button" id="btnChatgptLogin" class="icon-btn account-activate" title="Sign in with ChatGPT" aria-label="Sign in with ChatGPT">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
+        </button>
         </div>
       </div>
-      <div class="muted">Use ↑ and ↓ to set priority. Fill first tries the top available account first; this does not override an account pinned to a provider.</div>
-      <div class="btns">
-        <button id="btnChatgptLogin" class="btn primary">Sign in with ChatGPT</button>
-      </div>
+      <div id="accountsList" class="list muted">Loading accounts...</div>
     </div>
 
     <div class="card">
@@ -799,6 +796,13 @@ function getHtml() {
       </div>
     </div>
   </div>
+
+  <div id="tab-models" class="wrap hidden">
+    <div class="card">
+      <div class="title"><span>Models</span><span id="modelsCount" class="muted"></span></div>
+      <div id="modelsList" class="list"></div>
+    </div>
+  </div>
 </div>
 
 <script nonce="${nonce}">
@@ -812,7 +816,7 @@ function esc(s) {
 
 function setBusy(v, msg, isErr) {
   busy = v;
-  document.querySelectorAll('button.btn').forEach((b) => { b.disabled = v; });
+  document.querySelectorAll('button.btn, #btnChatgptLogin, #poolSettings').forEach((b) => { b.disabled = v; });
   const ms = document.getElementById('masterSwitch');
   if (ms) ms.disabled = v;
   document.querySelectorAll('#accountsList [data-toggle], #accountsList [data-action]').forEach((el) => { el.disabled = v || el.dataset.locked === 'true'; });
@@ -833,7 +837,7 @@ document.querySelectorAll('.tab').forEach((btn) => {
   btn.addEventListener('click', () => {
     const tab = btn.dataset.tab;
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === btn));
-    ['overview', 'models', 'connect'].forEach((k) => {
+    ['overview', 'models'].forEach((k) => {
       document.getElementById('tab-' + k).classList.toggle('hidden', k !== tab);
     });
   });
@@ -866,7 +870,6 @@ function render(state) {
   const gw = document.getElementById('gwBadge');
   gw.className = 'badge ' + (ov.online ? 'ok' : 'err');
   gw.textContent = ov.online ? 'ONLINE' : 'OFFLINE';
-  document.getElementById('uptimeText').textContent = ov.online ? ('Uptime ' + ov.uptime + 's') : '';
 
   const eb = document.getElementById('envBadge');
   eb.className = 'badge ' + (env.envEnabled ? 'ok' : 'warn');
@@ -926,7 +929,7 @@ function render(state) {
   } else if (syncedKeys.length) {
     listEl.innerHTML = '<div>' + syncedKeys.map((k) => '<span class="chip mono">' + esc(k) + '</span>').join('') + '</div><div class="muted">Start or Restart Gateway to toggle individual models.</div>';
   } else {
-    listEl.innerHTML = '<div class="muted">No models yet. Open the Connect tab to add one.</div>';
+    listEl.innerHTML = '<div class="muted">No models yet. Open the Overview tab to add one.</div>';
   }
 
   const chatgpt = state.chatgpt;
@@ -952,10 +955,14 @@ function render(state) {
     }));
     list.querySelectorAll('[data-action]').forEach((el) => el.addEventListener('click', () => send(el.dataset.action, { accountId: el.dataset.account, direction: el.dataset.direction })));
   }
-  document.getElementById('poolSettings').classList.toggle('hidden', accs.length < 2);
-  document.querySelectorAll('[data-strategy]').forEach((el) => {
-    el.setAttribute('aria-pressed', String(el.dataset.strategy === (chatgpt?.pool?.strategy || 'fill-first')));
-  });
+  const poolButton = document.getElementById('poolSettings');
+  const roundRobin = chatgpt?.pool?.strategy === 'round-robin';
+  poolButton.classList.toggle('hidden', accs.length < 2);
+  poolButton.dataset.nextStrategy = roundRobin ? 'fill-first' : 'round-robin';
+  poolButton.title = roundRobin ? 'Round robin · Switch to Fill first' : 'Fill first · Switch to Round robin';
+  poolButton.setAttribute('aria-label', poolButton.title);
+  document.getElementById('fillFirstIcon').classList.toggle('hidden', roundRobin);
+  document.getElementById('roundRobinIcon').classList.toggle('hidden', !roundRobin);
 }
 
 window.addEventListener('message', (ev) => {
@@ -969,9 +976,9 @@ window.addEventListener('message', (ev) => {
   }
 });
 
-document.querySelectorAll('[data-strategy]').forEach((el) => el.addEventListener('click', () => {
-  if (el.getAttribute('aria-pressed') !== 'true') send('chatgptPool', { strategy: el.dataset.strategy });
-}));
+document.getElementById('poolSettings').addEventListener('click', (e) => {
+  send('chatgptPool', { strategy: e.currentTarget.dataset.nextStrategy });
+});
 send('loadState', {}, 'Loading...');
 </script>
 </body>
