@@ -730,6 +730,10 @@ function getHtml() {
     background: var(--vscode-inputValidation-errorBackground, rgba(244,135,113,0.14));
   }
   .field { display: grid; gap: 4px; }
+  .input-wrap { position: relative; display: flex; align-items: center; }
+  .input-wrap input { padding-right: 28px; }
+  .input-eye { position: absolute; right: 2px; width: 22px; height: 22px; }
+  .input-eye:hover:not(:disabled) { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); border-color: transparent; }
   input, select {
     width: 100%; padding: 5px 7px; border-radius: 4px; font-size: 11px;
     color: var(--vscode-input-foreground);
@@ -869,7 +873,13 @@ function getHtml() {
       </div>
       <div class="field">
         <label class="muted">API Key</label>
-        <input id="apiKeyInput" type="password" placeholder="sk-..." />
+        <div class="input-wrap">
+          <input id="apiKeyInput" type="password" placeholder="sk-..." />
+          <button type="button" id="btnToggleApiKey" class="icon-btn input-eye" title="Show API Key" aria-label="Show API Key">
+            <svg id="eyeOpenIcon" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg id="eyeOffIcon" class="hidden" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+          </button>
+        </div>
       </div>
       <div class="btns">
         <button id="btnAddProvider" class="btn primary">Add &amp; Sync</button>
@@ -930,6 +940,16 @@ document.getElementById('masterSwitch').addEventListener('change', (e) => {
 document.getElementById('btnRestart').addEventListener('click', () => send('gatewayRestart', {}, 'Restarting Gateway...'));
 document.getElementById('btnChatgptLogin').addEventListener('click', () => send('chatgptLogin', {}, 'Opening ChatGPT sign-in...'));
 document.getElementById('btnDetectLocal').addEventListener('click', () => send('detectLocal', {}, 'Scanning Local LLMs...'));
+document.getElementById('btnToggleApiKey').addEventListener('click', () => {
+  const input = document.getElementById('apiKeyInput');
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  document.getElementById('eyeOpenIcon').classList.toggle('hidden', show);
+  document.getElementById('eyeOffIcon').classList.toggle('hidden', !show);
+  const btn = document.getElementById('btnToggleApiKey');
+  btn.title = show ? 'Hide API Key' : 'Show API Key';
+  btn.setAttribute('aria-label', btn.title);
+});
 document.getElementById('btnAddProvider').addEventListener('click', () => {
   const preset = document.getElementById('presetInput').value;
   const model = document.getElementById('modelInput').value;
