@@ -411,17 +411,33 @@ function accountsByPriority(accounts) {
     .map(({ account }) => account);
 }
 
+async function testModel(providerId, modelId) {
+  const res = await httpJson('/api/v1/providers/test', 'POST', { providerId, modelId }, 22000);
+  if (!res.ok || res.data?.ok === false) {
+    throw new Error(res.data?.error || `HTTP ${res.status}`);
+  }
+  const ms = Number(res.data?.latencyMs || 0);
+  return ms > 0 ? `OK (${modelId} · ${ms}ms)` : `OK (${modelId})`;
+}
+
 async function getState(context) {
   const autoEnabled = context ? context.globalState.get('moonagy.autoEnabled', true) : true;
-  const [overview, doctor, env, providers, chatgpt] = await Promise.all([
+  const [overview, doctor, env, providers, chatgpt, chatgptUsage] = await Promise.all([
     fetchOverview(2500),
     getDoctorSummary(),
     getWindowsEnv(),
     fetchMaskedProviders(),
     chatgptRequest('accounts').catch(() => null),
+    chatgptRequest('usage').catch(() => null),
   ]);
+  const usageById = {};
+  if (chatgptUsage && Array.isArray(chatgptUsage.accounts)) {
+    chatgptUsage.accounts.forEach((u) => {
+      if (u && u.accountId) usageById[u.accountId] = u;
+    });
+  }
   return {
-    chatgpt: chatgpt ? { ...chatgpt, accounts: accountsByPriority(chatgpt.accounts) } : null,
+    chatgpt: chatgpt ? { ...chatgpt, accounts: accountsByPriority(chatgpt.accounts), usageById } : null,
     gatewayUrl: GATEWAY,
     autoEnabled,
     processEnvReady: isProcessEnvReady(),
@@ -579,6 +595,11 @@ class MoonAgyViewProvider {
             await toggleModel(msg.providerId, msg.modelId, msg.enabled);
             await this.pushState(`${msg.enabled ? 'Enabled' : 'Disabled'} model ${msg.modelId}.`);
             break;
+          case 'testModel': {
+            const msgText = await testModel(msg.providerId, msg.modelId);
+            await this.pushState(msgText);
+            break;
+          }
           case 'deleteModel':
             await deleteModel(msg.providerId, msg.modelId);
             await this.pushState(`Deleted model ${msg.modelId}.`);
@@ -1010,6 +1031,9 @@ function render(state) {
         '<label class="switch" title="' + (m.enabled ? 'Enabled — click to disable' : 'Disabled — click to enable') + '">' +
         '<input type="checkbox" data-provider="' + esc(p.id) + '" data-model="' + esc(m.id) + '" ' + (m.enabled ? 'checked' : '') + ' />' +
         '<span class="slider"></span></label>' +
+        '<button type="button" class="icon-btn account-move" title="Test model" aria-label="Test model" data-test-provider="' + esc(p.id) + '" data-test-model="' + esc(m.id) + '">' +
+        '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></button>' +
         '<button class="icon-btn" title="Delete model" data-del-provider="' + esc(p.id) + '" data-del-model="' + esc(m.id) + '">' +
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
         '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>' +
@@ -1025,6 +1049,11 @@ function render(state) {
         send('toggleModel', { providerId: cb.dataset.provider, modelId: cb.dataset.model, enabled: cb.checked }, 'Updating model...');
       });
     });
+    listEl.querySelectorAll('button[data-test-model]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        send('testModel', { providerId: btn.dataset.testProvider, modelId: btn.dataset.testModel }, 'Testing ' + btn.dataset.testModel + '...');
+      });
+    });
     listEl.querySelectorAll('button[data-del-model]').forEach((btn) => {
       btn.addEventListener('click', () => {
         send('deleteModel', { providerId: btn.dataset.delProvider, modelId: btn.dataset.delModel }, 'Deleting model...');
@@ -1038,13 +1067,32 @@ function render(state) {
 
   const chatgpt = state.chatgpt;
   const accs = Array.isArray(chatgpt?.accounts) ? chatgpt.accounts : [];
+  const usageById = chatgpt?.usageById || {};
+  const fmtQuota = (u) => {
+    if (!u || u.status !== 'ok') return '';
+    if (u.limitReached) return ' · 0% (limit)';
+    const qs = u.quotas && typeof u.quotas === 'object' ? Object.values(u.quotas) : [];
+    if (!qs.length) return '';
+    const w = qs.reduce((min, cur) => (Number(cur.remainingPct) < Number(min.remainingPct) ? cur : min), qs[0]);
+    const pct = Math.max(0, Math.min(100, Math.round(Number(w.remainingPct))));
+    let reset = '';
+    if (w.resetAt) {
+      const diffMs = Date.parse(w.resetAt) - Date.now();
+      if (diffMs > 0) {
+        const mins = Math.ceil(diffMs / 60000);
+        reset = mins >= 60 ? ' ' + Math.floor(mins / 60) + 'h' + (mins % 60 ? (mins % 60) + 'm' : '') : ' ' + mins + 'm';
+      }
+    }
+    return ' · ' + pct + '%' + (reset ? ' (' + reset.trim() + ')' : '');
+  };
   const list = document.getElementById('accountsList');
   const markup = accs.length ? accs.map((a, index) => {
     const id = esc(a.id);
     const move = (direction, label, icon, locked) => '<button type="button" class="icon-btn account-move" title="' + label + '" aria-label="' + label + '" data-action="chatgptMove" data-account="' + id + '" data-direction="' + direction + '" data-locked="' + locked + '" ' + (locked ? 'disabled' : '') + '>' + icon + '</button>';
     const chevron = (d) => '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="' + d + '"/></svg>';
     const arrows = accs.length > 1 ? move('up', 'Move up', chevron('M3 7.5 6 4.5 9 7.5'), index === 0) + move('down', 'Move down', chevron('M3 4.5 6 7.5 9 4.5'), index === accs.length - 1) : '';
-    return '<div class="item account-row"><div class="account-name"><b>' + esc(a.email || a.id) + '</b><div class="muted">' + esc(a.planType || a.status) + (a.active && !a.disabled ? ' · Active' : '') + '</div></div>' +
+    const quotaText = fmtQuota(usageById[a.id]);
+    return '<div class="item account-row"><div class="account-name"><b>' + esc(a.email || a.id) + '</b><div class="muted">' + esc(a.planType || a.status) + (a.active && !a.disabled ? ' · Active' : '') + esc(quotaText) + '</div></div>' +
       '<div class="item-actions">' + arrows + '<label class="switch"><input type="checkbox" aria-label="Enable ' + esc(a.email || a.id) + '" data-toggle="' + id + '" ' + (!a.disabled ? 'checked' : '') + '><span class="slider"></span></label>' +
       '<button type="button" class="icon-btn account-activate ' + (a.active && !a.disabled ? 'account-active' : '') + '" title="' + (a.disabled ? 'Enable account first' : a.active ? 'Active account' : 'Make active') + '" aria-label="Make active" aria-pressed="' + Boolean(a.active && !a.disabled) + '" data-action="chatgptActivate" data-account="' + id + '" data-locked="' + Boolean(a.active || a.disabled) + '" ' + (a.active || a.disabled ? 'disabled' : '') + '><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="' + (a.active && !a.disabled ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="2"><path d="m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z"/></svg></button>' +
       '<button type="button" class="icon-btn" title="Remove account" aria-label="Remove account" data-action="chatgptRemove" data-account="' + id + '"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 4v6m4-6v6"/></svg></button></div></div>';

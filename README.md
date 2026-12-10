@@ -4,11 +4,9 @@ A local gateway and Antigravity sidecar plugin by [moonio.vn](https://moonio.vn)
 
 Your custom models show up next to native Gemini and Claude models in the model picker, in both Orchestrator and Executor settings, and inside `/swarm`. Nothing in the Antigravity binary is patched, and everything stays on `127.0.0.1:24180`.
 
-<p align="center">
-  <img src="./docs/images/moonagy-1panel.png" alt="MoonAGY panel in Antigravity with Overview, Models, ChatGPT Subscription accounts, Local LLM detection, and Add API Provider controls (emails redacted)" width="400" />
-  <br />
-  <em>MoonAGY panel in Antigravity IDE (account emails redacted).</em>
-</p>
+| MoonAGY Panel in Antigravity IDE | Model Picker with MoonAGY Models |
+| :---: | :---: |
+| <img src="./docs/images/moonagy-1panel.png" alt="MoonAGY panel in Antigravity IDE (account emails redacted)" width="360" /> | <img src="./docs/images/moonagy-model-picker.png" alt="Antigravity model picker showing MoonAGY custom models" width="320" /> |
 
 ## Account safety and Antigravity Terms
 
@@ -33,38 +31,22 @@ Section 6 of those terms covers Acceptable Use, Abuse, and Third-Party Wrappers.
 
 ## Install
 
-**Linux / macOS:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/moonio.vn/moonagy/main/get.sh | bash
-```
-
-**Windows (PowerShell):**
+**Windows (PowerShell, Go 1.26+ & Node.js):**
 
 ```powershell
-irm https://raw.githubusercontent.com/moonio.vn/moonagy/main/get.ps1 | iex
+git clone https://github.com/tatv-dev/MoonAGY.git
+cd MoonAGY
+powershell -ExecutionPolicy Bypass -File .\scripts\build-and-install.ps1
 ```
 
-The installer downloads the latest [release binary](https://moonio.vn/moonagy/releases/latest), verifies its SHA-256 checksum against `SHA256SUMS.txt` (aborting on mismatch unless `MOONAGY_SKIP_CHECKSUM=1` is set), registers the background user service (`systemd --user` on Linux, `LaunchAgent` on macOS, Startup launcher on Windows), installs the MoonAGY Studio plugin, and syncs Antigravity App 2.0, IDE, and CLI.
+This builds `moonagy.exe` into `%LOCALAPPDATA%\moonagy\bin`, registers the Windows Startup launcher, configures the required User environment variables (`CLOUD_CODE_URL`, `GOOGLE_GEMINI_BASE_URL`, `AICODE_ENDPOINT_URL`, `GEMINI_API_KEY`), syncs Antigravity, and installs the MoonAGY IDE extension.
 
-<details>
-<summary>Build from source (Go 1.26+)</summary>
-
-**Linux / macOS:**
+**Linux / macOS (Go 1.26+):**
 
 ```bash
-git clone https://moonio.vn/moonagy.git && cd moonagy
+git clone https://github.com/tatv-dev/MoonAGY.git && cd MoonAGY/gateway
 ./install.sh              # or: make setup
 ```
-
-**Windows (PowerShell):**
-
-```powershell
-git clone https://moonio.vn/moonagy.git; cd moonagy
-.\install.ps1
-```
-
-</details>
 
 ## Connect a provider
 
