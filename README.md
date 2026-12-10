@@ -1,4 +1,4 @@
-﻿
+
 # moonagy
 A local gateway and Antigravity sidecar plugin by [moonio.vn](https://moonio.vn) that lets you run your own API keys, local LLMs (Ollama, LM Studio, vLLM, llama.cpp), and ChatGPT Subscription accounts (Free, Plus, or Pro) directly inside the official Google Antigravity App 2.0, IDE, and CLI.
 
@@ -159,10 +159,6 @@ Bug reports, provider presets, protocol fixes, and UI improvements are welcome:
 3. Keep pull requests focused and include tests for protocol, auth, or sync changes.
 
 If you hit an issue with a specific provider or Antigravity version, open an issue with the output of `moonagy doctor --json` (it masks all API keys and tokens).
-
-## Contributors
-
-Thanks to [MinhBienK2](https://github.com/MinhBienK2) for contributing the opt-in Orchestrator/Executor support in [PR #1](https://moonio.vn/moonagy/pull/1).
 
 ## Author
 
