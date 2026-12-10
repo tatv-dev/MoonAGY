@@ -148,8 +148,6 @@ flowchart LR
     B --> H["MoonAGY Studio (Models Â· Usage Â· Connect Â· More) + MCP"]
 ```
 
-Technical details, security controls, and protocol invariants live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md).
-
 ## Contributing
 
 Bug reports, provider presets, protocol fixes, and UI improvements are welcome:
