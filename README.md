@@ -31,40 +31,6 @@ Section 6 of those terms covers Acceptable Use, Abuse, and Third-Party Wrappers.
 - Ships a 4-tab MoonAGY Studio sidecar (`Models`, `Usage`, `Connect`, `More`) styled from Antigravity's own host theme tokens (light and dark). Model switches in `Models` save and apply right away, and `Usage` shows per-provider requests, cache hit rate, latency, tokens, and live ChatGPT account quotas.
 - Auto-detects local Ollama, LM Studio, vLLM, and llama.cpp servers, tests real tool calling (`Test tools` or `moonagy test-tools --json`), and exposes read-only MCP telemetry (`moonagy_status`, `moonagy_stats`, `moonagy_routes`).
 
-## Screenshots
-
-### Per-provider usage and live ChatGPT account quotas (`Usage` tab)
-
-Click any provider (Minimax, Qwen, ChatGPT Subscription) to inspect requests, prompt cache hit rate, latency, tokens, and live per-account ChatGPT remaining quotas with reset countdowns.
-
-<p align="center">
-  <img src="docs/images/moonagy-studio-usage-gpt.png" alt="MoonAGY Studio Usage tab expanded on ChatGPT Subscription showing two connected ChatGPT accounts with 100% and 42% remaining quota bars and reset timers" width="560" />
-</p>
-
-### MoonAGY Studio (`Models` tab)
-
-Native Antigravity theme, instant on/off switches, search, quick probe, and provider grouping without extra status clutter.
-
-<p align="center">
-  <img src="docs/images/moonagy-studio-models.png" alt="MoonAGY Studio Models tab showing Minimax, Qwen, and ChatGPT Subscription models with instant switches, Test, and Configure buttons" width="680" />
-</p>
-
-### Custom models in both Orchestrator and Executor settings
-
-Pick any MoonAGY model (with thinking effort levels) for either the Orchestrator or Executor slot right alongside native Gemini and Claude models.
-
-<p align="center">
-  <img src="docs/images/orchestrator-executor.png" alt="Antigravity Orchestrator Settings with GPT-6-Luna High as Orchestrator and Qwen 4 Max High selected in Executor with thinking effort options" width="760" />
-</p>
-
-### Running custom models inside Antigravity Swarm
-
-Use MoonAGY models such as `moonagy/gpt-6-luna` inside `/swarm` alongside native Orchestrator workers.
-
-<p align="center">
-  <img src="docs/images/swarm-moonagy.png" alt="Antigravity Swarm panel showing moonagy/gpt-6-luna coordinator running with gemini-pro-orchestrator-neon workers" width="720" />
-</p>
-
 ## Install
 
 **Linux / macOS:**
