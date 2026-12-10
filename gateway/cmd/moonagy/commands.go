@@ -234,6 +234,21 @@ func cmdAddProvider(args []string) error {
 			if prov.AccountID == "" && cfg.Providers[i].AccountID != "" {
 				prov.AccountID = cfg.Providers[i].AccountID
 			}
+			merged := append([]config.ModelConfig(nil), cfg.Providers[i].Models...)
+			for _, nm := range prov.Models {
+				found := false
+				for j := range merged {
+					if merged[j].ID == nm.ID {
+						merged[j] = nm
+						found = true
+						break
+					}
+				}
+				if !found {
+					merged = append(merged, nm)
+				}
+			}
+			prov.Models = merged
 			cfg.Providers[i] = prov
 			replaced = true
 			break
