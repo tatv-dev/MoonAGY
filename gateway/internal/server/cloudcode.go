@@ -399,7 +399,7 @@ func InjectMoonAGYModelsIntoCatalog(doc map[string]any, cfg config.Config) {
 						break
 					}
 					variantKey := baseKey + "-" + lvl.suffix
-					modelsMap[variantKey] = buildCatalogModelEntry(slot, m, cfg, fmt.Sprintf("%s (%s)", displayName, lvl.display), lvl.suffix, lvl.levelNum)
+					modelsMap[variantKey] = buildCatalogModelEntry(slot, p, m, cfg, fmt.Sprintf("%s (%s)", displayName, lvl.display), lvl.suffix, lvl.levelNum)
 					if defaultSuffix == "" {
 						defaultSuffix = lvl.suffix
 					}
@@ -435,7 +435,7 @@ func InjectMoonAGYModelsIntoCatalog(doc map[string]any, cfg config.Config) {
 				if defSuffix == "" {
 					defSuffix = "high"
 				}
-				modelsMap[baseKey] = buildCatalogModelEntry(slot, m, cfg, displayName, defSuffix, defaultThinkingLevelNum(m))
+				modelsMap[baseKey] = buildCatalogModelEntry(slot, p, m, cfg, displayName, defSuffix, defaultThinkingLevelNum(m))
 				addedKeys = append(addedKeys, baseKey)
 			}
 		}
@@ -458,7 +458,7 @@ func InjectMoonAGYModelsIntoCatalog(doc map[string]any, cfg config.Config) {
 				if defSuffix == "" {
 					defSuffix = "high"
 				}
-				entry := buildCatalogModelEntry(slot, *orch, cfg, "Orchestrator", defSuffix, defaultThinkingLevelNum(*orch))
+				entry := buildCatalogModelEntry(slot, config.ProviderConfig{}, *orch, cfg, "Orchestrator", defSuffix, defaultThinkingLevelNum(*orch))
 				entry["recommended"] = false
 				modelsMap[placeholderKey] = entry
 				addedKeys = append(addedKeys, placeholderKey)
@@ -661,7 +661,7 @@ func defaultThinkingLevelNum(m config.ModelConfig) int {
 	}
 }
 
-func buildCatalogModelEntry(slot string, m config.ModelConfig, cfg config.Config, displayName string, effortSuffix string, thinkingLevel int) map[string]any {
+func buildCatalogModelEntry(slot string, p config.ProviderConfig, m config.ModelConfig, cfg config.Config, displayName string, effortSuffix string, thinkingLevel int) map[string]any {
 	supportsImg := m.SupportsMedia("image") || cfg.Routing.MultimodalAutoRoute
 	supportsVid := m.SupportsMedia("video") || cfg.Routing.MultimodalAutoRoute
 
@@ -715,6 +715,7 @@ func buildCatalogModelEntry(slot string, m config.ModelConfig, cfg config.Config
 		"quotaInfo": map[string]any{
 			"remainingFraction": 1.0,
 		},
+		"iconDetails": catalogIconDetails(p, m),
 	}
 	if m.Reasoning {
 		entry["thinkingLevel"] = thinkingLevel

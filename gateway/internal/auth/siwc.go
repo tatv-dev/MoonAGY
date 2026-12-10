@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"moonagy/internal/config"
 )
 
 const (
@@ -1473,7 +1475,7 @@ func (m *SIWCManager) writeStoreLocked(doc accountStoreFile) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, m.path); err != nil {
+	if err := config.ReplaceFile(tmpName, m.path); err != nil {
 		return err
 	}
 	cleanup = false

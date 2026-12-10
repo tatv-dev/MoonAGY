@@ -262,7 +262,7 @@ func (s *Store) writeAtomic(cfg Config) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, s.path); err != nil {
+	if err := ReplaceFile(tmpName, s.path); err != nil {
 		return fmt.Errorf("atomic rename config: %w", err)
 	}
 	cleanup = false

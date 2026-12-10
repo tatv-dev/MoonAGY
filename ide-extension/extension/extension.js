@@ -2,6 +2,7 @@ const vscode = require('vscode');
 const { execFile, spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
+const https = require('https');
 const http = require('http');
 const os = require('os');
 const path = require('path');
@@ -69,6 +70,47 @@ async function runExec(file, args, timeout = 15000, extraEnv = null) {
       error: String(err && err.message ? err.message : err),
     };
   }
+}
+
+function verifyDeepSeekKey(apiKey) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        hostname: 'api.deepseek.com',
+        path: '/user/balance',
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          Accept: 'application/json',
+        },
+        timeout: 6000,
+      },
+      (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { raw += c; });
+        res.on('end', () => {
+          if (res.statusCode === 401 || res.statusCode === 403) {
+            return reject(new Error('DeepSeek API Key is invalid (HTTP ' + res.statusCode + ')'));
+          }
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            try {
+              const data = JSON.parse(raw || '{}');
+              const infos = Array.isArray(data.balance_infos) ? data.balance_infos : [];
+              const bal = infos.map((b) => `${b.total_balance} ${b.currency}`).filter(Boolean).join(', ');
+              return resolve(bal || null);
+            } catch {
+              return resolve(null);
+            }
+          }
+          resolve(null);
+        });
+      },
+    );
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+    req.end();
+  });
 }
 
 async function fetchOverview(timeoutMs = 2500) {
@@ -212,6 +254,35 @@ async function stopGateway() {
   await sleep(300);
   const probe = await fetchOverview(1000);
   return { ok: !probe.online };
+}
+
+async function relaunchAntigravity() {
+  const script = `
+    $candidates = @(
+      (Join-Path $env:LOCALAPPDATA 'Programs\\Antigravity IDE\\Antigravity.exe'),
+      (Join-Path $env:LOCALAPPDATA 'Programs\\antigravity\\Antigravity.exe'),
+      (Join-Path $env:LOCALAPPDATA 'Programs\\Antigravity 2\\Antigravity.exe'),
+      (Join-Path $env:LOCALAPPDATA 'Programs\\Antigravity\\Antigravity.exe'),
+      (Join-Path $env:ProgramFiles 'Antigravity\\Antigravity.exe'),
+      (Join-Path $env:ProgramFiles 'Antigravity 2\\Antigravity.exe')
+    )
+    $exe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $exe) { exit 1 }
+    $procs = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+    foreach ($p in $procs) { $null = $p.CloseMainWindow() }
+    for ($i = 0; $i -lt 30; $i++) {
+      Start-Sleep -Milliseconds 300
+      $alive = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+      if (-not $alive) { break }
+    }
+    Start-Process -FilePath $exe
+  `;
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  child.unref();
 }
 
 async function restartGateway() {
@@ -495,6 +566,10 @@ class MoonAgyViewProvider {
             }
             break;
           }
+          case 'relaunchAntigravity':
+            await relaunchAntigravity();
+            await this.pushState('Restarting Antigravity...');
+            break;
           case 'gatewayRestart':
             await ensureReady(this.context, true);
             await restartGateway();
@@ -560,6 +635,11 @@ class MoonAgyViewProvider {
             const model = String(msg.model || '').trim();
             const apiKey = String(msg.apiKey || '').trim();
             if (!preset || !model || !apiKey) throw new Error('Please fill in Preset, Model ID, and API Key');
+            let balanceText = '';
+            if (preset === 'deepseek' || preset === 'deepseek-v4') {
+              const bal = await verifyDeepSeekKey(apiKey);
+              if (bal) balanceText = ` (Balance: ${bal})`;
+            }
             const r = await runExec(
               BIN_PATH,
               ['add-provider', '--preset', preset, '--api-key-env', 'MOONAGY_TMP_KEY', '--model', model, '--sync', '--json'],
@@ -568,7 +648,7 @@ class MoonAgyViewProvider {
             );
             if (!r.ok) throw new Error(r.stderr || r.error || 'Failed to add provider');
             await restartGateway();
-            await this.pushState(`Added ${preset}/${model} and restarted Gateway!`);
+            await this.pushState(`Added ${preset}/${model}${balanceText} and restarted Gateway!`);
             break;
           }
           default:
@@ -711,19 +791,18 @@ function getHtml() {
 </head>
 <body>
 <div class="wrap">
-  <div class="head">
-    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-      <span id="gwBadge" class="badge">...</span>
+  <div class="tabs" style="align-items:center;justify-content:space-between;flex-wrap:wrap">
+    <div style="display:flex;gap:4px">
+      <button class="tab active" data-tab="overview">Overview</button>
+      <button class="tab" data-tab="models">Models</button>
     </div>
-    <label class="switch" title="Turn MoonAGY ON/OFF (auto-manages Gateway, Windows Env & Sync)">
-      <input id="masterSwitch" type="checkbox" checked />
-      <span class="slider"></span>
-    </label>
-  </div>
-
-  <div class="tabs">
-    <button class="tab active" data-tab="overview">Overview</button>
-    <button class="tab" data-tab="models">Models</button>
+    <div style="display:flex;align-items:center;gap:6px">
+      <span id="gwBadge" class="badge">...</span>
+      <label class="switch" title="Turn MoonAGY ON/OFF (auto-manages Gateway, Windows Env & Sync)">
+        <input id="masterSwitch" type="checkbox" checked />
+        <span class="slider"></span>
+      </label>
+    </div>
   </div>
 
   <div id="alerts"></div>
@@ -774,6 +853,7 @@ function getHtml() {
           <option value="openai">openai</option>
           <option value="anthropic">anthropic</option>
           <option value="deepseek">deepseek</option>
+          <option value="deepseek-v4">deepseek-v4</option>
           <option value="gemini">gemini</option>
           <option value="qwen">qwen</option>
           <option value="groq">groq</option>
@@ -884,13 +964,17 @@ function render(state) {
     alerts.push('<div class="banner">MoonAGY is OFF. Turn on the switch above to auto-start Gateway and routing.</div>');
   } else {
     if (env.envEnabled && !state.processEnvReady) {
-      alerts.push('<div class="banner">Windows routing &amp; <span class="mono">GEMINI_API_KEY</span> are set. Close and reopen Antigravity once to apply.</div>');
+      alerts.push('<div class="banner" style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span>Windows routing &amp; <span class="mono">GEMINI_API_KEY</span> are set. Restart Antigravity once to apply.</span><button type="button" id="btnRelaunchIde" class="btn primary" style="flex-shrink:0">Restart</button></div>');
     }
     if (!ov.online) {
       alerts.push('<div class="banner err">Gateway is offline. Starting automatically...</div>');
     }
   }
   document.getElementById('alerts').innerHTML = alerts.join('');
+  const relaunchBtn = document.getElementById('btnRelaunchIde');
+  if (relaunchBtn) {
+    relaunchBtn.addEventListener('click', () => send('relaunchAntigravity', {}, 'Restarting Antigravity...'));
+  }
 
   document.getElementById('summaryText').textContent =
     'Live RAM: ' + liveModels.length + ' | Synced: ' + syncedKeys.length + ' | IDE sync: ' + (doc.ideInSync ? 'OK' : 'Pending');
