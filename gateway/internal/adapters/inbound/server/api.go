@@ -361,22 +361,37 @@ func (s *Server) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	endpoint := buildModelsListURL(prov.BaseURL)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	endpoint, out, err := fetchUpstreamModels(ctx, s.noRedirectClient(), prov)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"endpoint": endpoint,
+		"models":   out,
+	})
+}
+
+type discoveredModel struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func fetchUpstreamModels(ctx context.Context, client http.Client, prov config.ProviderConfig) (string, []discoveredModel, error) {
+	endpoint := buildModelsListURL(prov.BaseURL)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return endpoint, nil, err
 	}
 	if prov.API == "anthropic-messages" {
 		httpReq.Header.Set("anthropic-version", anthropicVersion)
 	}
 	applyProviderAuth(httpReq, prov)
 
-	client := s.noRedirectClient()
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": redactProviderSecrets(err.Error(), prov)})
-		return
+		return endpoint, nil, errors.New(redactProviderSecrets(err.Error(), prov))
 	}
 	defer resp.Body.Close()
 
@@ -386,14 +401,9 @@ func (s *Server) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {
 		if len(msg) > 260 {
 			msg = msg[:260]
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("HTTP %d: %s", resp.StatusCode, msg)})
-		return
+		return endpoint, nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, msg)
 	}
 
-	type discoveredModel struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
 	var parsed struct {
 		Data []struct {
 			ID          string `json:"id"`
@@ -406,8 +416,7 @@ func (s *Server) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "upstream /models did not return JSON"})
-		return
+		return endpoint, nil, errors.New("upstream /models did not return JSON")
 	}
 
 	seen := map[string]bool{}
@@ -442,11 +451,7 @@ func (s *Server) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, discoveredModel{ID: id, Name: name})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"endpoint": endpoint,
-		"models":   out,
-	})
+	return endpoint, out, nil
 }
 
 // hydrateActionAuth fills bearer credentials for probe/discover actions and

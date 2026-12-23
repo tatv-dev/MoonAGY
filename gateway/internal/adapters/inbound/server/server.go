@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"moonagy/internal/adapters/outbound/antigravity"
 	"moonagy/internal/adapters/outbound/auth"
 	"moonagy/internal/adapters/outbound/telemetry"
 	"moonagy/internal/domain/config"
@@ -18,14 +20,17 @@ import (
 )
 
 type Server struct {
-	store      ports.ConfigStore
-	guard      *router.Guard
-	telemetry  *telemetry.Store
-	cloudCode  *cloudCodeClient
-	siwc       *auth.SIWCManager
-	httpClient *http.Client
-	startedAt  time.Time
-	mux        *http.ServeMux
+	store       ports.ConfigStore
+	guard       *router.Guard
+	telemetry   *telemetry.Store
+	cloudCode   *cloudCodeClient
+	siwc        *auth.SIWCManager
+	httpClient  *http.Client
+	startedAt   time.Time
+	mux         *http.ServeMux
+	refreshMu   sync.Mutex
+	lastRefresh time.Time
+	applySync   func(config.Config) (antigravity.SyncStatus, error)
 }
 
 func New(store ports.ConfigStore, tel *telemetry.Store) *Server {
@@ -41,6 +46,7 @@ func New(store ports.ConfigStore, tel *telemetry.Store) *Server {
 		cloudCode: newCloudCodeClient(),
 		startedAt: time.Now().UTC(),
 		mux:       http.NewServeMux(),
+		applySync: antigravity.ApplySync,
 	}
 	s.httpClient = &http.Client{
 		// Timeout=0 so long streaming responses are never killed mid-stream;
@@ -140,6 +146,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/providers/test", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleTestProvider)))
 	s.mux.HandleFunc("/api/v1/providers/test-tools", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleTestTools)))
 	s.mux.HandleFunc("/api/v1/providers/models", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleDiscoverModels)))
+	s.mux.HandleFunc("/api/v1/providers/refresh", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleRefreshModels)))
 	s.mux.HandleFunc("/api/v1/providers/detect-local", s.protectAdminAPI(requireMethod(http.MethodGet, s.handleDetectLocal)))
 	s.mux.HandleFunc("/api/v1/chatgpt/accounts", s.protectAdminAPI(requireMethod(http.MethodGet, s.handleChatGPTAccounts)))
 	s.mux.HandleFunc("/api/v1/chatgpt/signin", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTSignIn)))

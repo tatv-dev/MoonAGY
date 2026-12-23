@@ -8,4 +8,5 @@ type ConfigStore interface {
 	Path() string
 	OnChange(func(config.Config))
 	UpdateFromAPI(config.Config) (config.Config, error)
+	Update(fn func(*config.Config) (bool, error)) (config.Config, bool, error)
 }

@@ -6,7 +6,7 @@ Your custom models show up next to native Gemini and Claude models in the model 
 
 | MoonAGY Panel in Antigravity IDE | Model Picker with MoonAGY Models |
 | :---: | :---: |
-| <img src="./docs/images/moonagy-1panel.png" alt="MoonAGY panel in Antigravity IDE (account emails redacted)" width="360" /> | <img src="./docs/images/moonagy-model-picker.png" alt="Antigravity model picker showing MoonAGY custom models" width="320" /> |
+| <img src="./docs/images/moonagy-panel.png" alt="MoonAGY panel in Antigravity IDE (account emails redacted)" width="360" /> | <img src="./docs/images/moonagy-model-picker.png" alt="Antigravity model picker showing MoonAGY custom models" width="320" /> |
 
 ## Account safety and Antigravity Terms
 
@@ -106,20 +106,33 @@ Supported `--preset` values: `anthropic`, `openai`, `openai-responses`, `openrou
 | `moonagy install-plugin` | Install or update the MoonAGY Studio Antigravity plugin |
 | `moonagy mcp` | Start the read-only stdio MCP server (`moonagy_status`, `moonagy_stats`, `moonagy_routes`) |
 
+## Google Search AI Mode (Browser Bridge Settings)
+
+You can add **Google Search AI Mode** (`google-search-ai`) to Antigravity's model picker and configure the Chrome Browser Bridge from the MoonAGY IDE sidebar:
+
+1. Open the **MoonAGY** sidebar panel -> **Overview** -> **Google Search AI Mode** -> click **Add Model to Picker**.
+2. Open the **Settings** tab -> **Google Search AI Mode · Browser Bridge**:
+   - **Chrome Remote Debugging URL**: Loopback endpoint (default `http://127.0.0.1:9222`; remote hosts are rejected).
+   - **Open in background tab**: Keeps AI Mode sessions in a background tab.
+   - **Emulate read-only tools**: Registers `read_file` and `list_directory` via MoonAGY's opt-in text tool bridge.
+3. In Google Chrome, open `chrome://inspect/#remote-debugging`, enable **Allow remote debugging for this browser instance**, then click **Check Chrome** in MoonAGY Settings.
+
+> **Security & scope:** Remote Debugging grants local browser control—only enable it while testing and turn it off afterward. Browser Bridge does not bypass Google anti-bot or CAPTCHA checks.
+
 ## Optional MoonAGY Orchestrator support
 
 Some Antigravity account tiers do not include a native Orchestrator model entry. This optional setting adds a MoonAGY-backed Orchestrator entry so configured MoonAGY models can be used for Orchestrator and Swarm workflows. **It is off by default**; when enabled, eligible MoonAGY models are placed first in the Orchestrator/Executor role lists. Native models already available in the account remain available for explicit selection.
 
 Enable it (pick one):
 
-- **MoonAGY Studio** â†’ *Advanced* tab â†’ toggle **Unlock Orchestrator mode (free tiers)** â†’ *Save & Apply*, then restart Antigravity.
+- **MoonAGY Studio**: Open *Advanced*, enable **Unlock Orchestrator mode (free tiers)**, select *Save & Apply*, then restart Antigravity.
 - **CLI**: `moonagy sync-antigravity --unlock-orchestrator` (use `--unlock-orchestrator=false` to disable; also available on `moonagy install`).
 - **Config**: set `antigravity.unlockOrchestrator: true` in `~/.config/moonagy/config.json`.
 
 When enabled:
 
 - An enabled `gemini-pro-orchestrator` entry backed by your first orchestrator-role MoonAGY model is added to the catalog, so the **Orchestrator** row appears in the model picker and *Orchestrator Settings* becomes visible.
-- MoonAGY models lead the `orchestrator-model-roles` lists, so **Orchestrator Model** and **Executor Model** silently default to your MoonAGY models â€” no manual pinning needed. You can still pin native or other MoonAGY models per slot in *Orchestrator Settings*.
+- MoonAGY models lead the `orchestrator-model-roles` lists, so **Orchestrator Model** and **Executor Model** silently default to your MoonAGY models. No manual pinning is needed. You can still pin native or other MoonAGY models per slot in *Orchestrator Settings*.
 - Requests for the placeholder name route to your orchestrator-role MoonAGY model.
 
 When an eligible MoonAGY model is selected, inference is routed to its configured provider. `moonagy` does not read Google OAuth tokens, and MoonAGY inference does not consume Google model quota.
@@ -127,14 +140,20 @@ When an eligible MoonAGY model is selected, inference is routed to its configure
 ## Architecture
 
 ```mermaid
-flowchart LR
-    A["Antigravity App 2.0 / IDE / CLI"] -->|"Gemini wire"| B["moonagy (127.0.0.1:24180)"]
-    A -->|"CloudCode / AICode"| C["Catalog + Orchestrator & Executor Roles"]
-    B --> D["Guardrails + Smart Router"]
-    D --> E["Protocol Translator + ReplayCache\n(Anthropic / OpenAI Chat / Responses)"]
-    E -->|"HTTPS + SSRF guard"| F["Your API Keys / Local LLMs / ChatGPT Pool"]
-    C -.->|"Direct OAuth passthrough"| G["Native Google / Claude / GPT"]
-    B --> H["MoonAGY Studio (Models Â· Usage Â· Connect Â· More) + MCP"]
+flowchart TD
+    client["Antigravity App / IDE / CLI"] --> api
+    studio["MoonAGY Studio"] -->|Settings| api
+    subgraph gateway["MoonAGY Gateway - 127.0.0.1:24180"]
+        api["HTTP adapter"] --> plan["Application: request planning"]
+        plan --> core["Domain: routing and guardrails"]
+        plan -.->|Config port| vault[("Local vault")]
+        core --> wire["Protocol translation"]
+    end
+    wire --> cloud["Cloud APIs / ChatGPT"]
+    wire --> local["Local models"]
+    api -.->|Passthrough| native["Native models"]
+    classDef primary fill:#164e63,stroke:#0891b2,color:#ffffff
+    class plan,core primary
 ```
 
 ## Contributing

@@ -155,6 +155,8 @@ func cmdServe(args []string) error {
 	fmt.Printf("  Gemini Proxy  : http://%s/v1beta/models\n", addr)
 	fmt.Printf("  Config Vault  : %s\n", store.Path())
 
+	srv.StartAutoRefresh(ctx)
+
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return err
 	}

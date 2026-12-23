@@ -174,6 +174,26 @@ func (s *Store) saveLocked(next config.Config) error {
 	return nil
 }
 
+// Update applies fn to a cloned configuration under the write lock and
+// persists atomically only when fn reports changed == true.
+func (s *Store) Update(fn func(*config.Config) (bool, error)) (config.Config, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	next := s.Get()
+	changed, err := fn(&next)
+	if err != nil {
+		return config.Config{}, false, err
+	}
+	if !changed {
+		return s.Get(), false, nil
+	}
+	if err := s.saveLocked(next); err != nil {
+		return config.Config{}, false, err
+	}
+	return s.Get(), true, nil
+}
+
 // UpdateFromAPI merges incoming UI/API config with existing secrets so masked
 // placeholders never overwrite stored credentials, then validates & saves.
 func (s *Store) UpdateFromAPI(incoming config.Config) (config.Config, error) {

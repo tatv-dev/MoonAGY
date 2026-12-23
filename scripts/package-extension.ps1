@@ -15,7 +15,7 @@ if ($package.publisher -cne 'moonagy' -or $package.name -cne 'moonagy-ide' -or
 $files = @(
     '[Content_Types].xml', 'extension.vsixmanifest', 'extension/package.json',
     'extension/extension.js', 'extension/claude_provider.js',
-    'extension/gemini_provider.js', 'extension/media/icon.svg'
+    'extension/gemini_provider.js', 'extension/search_ai_provider.js', 'extension/media/icon.svg'
 )
 foreach ($name in $files) {
     $source = Join-Path $root $name

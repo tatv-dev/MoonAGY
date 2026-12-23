@@ -12,6 +12,14 @@ const {
   saveClaudeApiKey,
   refreshClaudeModels,
 } = require('./claude_provider');
+const {
+  DEFAULT_SEARCH_AI_SETTINGS,
+  normalizeSearchAiSettings,
+  getSearchAiSummary,
+  upsertSearchAiProvider,
+  removeSearchAiProvider,
+  checkChromeRemoteDebugging,
+} = require('./search_ai_provider');
 
 const execFileAsync = promisify(execFile);
 
@@ -435,8 +443,11 @@ async function testModel(providerId, modelId) {
   return ms > 0 ? `OK (${modelId} · ${ms}ms)` : `OK (${modelId})`;
 }
 
-async function getState(context) {
+async function getState(context, chromeStatus = null) {
   const autoEnabled = context ? context.globalState.get('moonagy.autoEnabled', true) : true;
+  const searchAiSettings = context
+    ? context.globalState.get('moonagy.searchAiSettings', DEFAULT_SEARCH_AI_SETTINGS)
+    : DEFAULT_SEARCH_AI_SETTINGS;
   const [overview, doctor, env, providers, chatgpt, chatgptUsage] = await Promise.all([
     fetchOverview(2500),
     getDoctorSummary(),
@@ -460,6 +471,11 @@ async function getState(context) {
     doctor,
     env,
     providers,
+    searchAi: {
+      settings: searchAiSettings,
+      summary: getSearchAiSummary(providers),
+      chrome: chromeStatus,
+    },
   };
 }
 
@@ -524,6 +540,7 @@ class MoonAgyViewProvider {
     this.context = context;
     this.isBusy = false;
     this.refreshTimer = null;
+    this.lastChromeStatus = null;
   }
 
   updateStatusBar(state) {
@@ -535,7 +552,7 @@ class MoonAgyViewProvider {
   }
 
   async pushState(toast = null, isErr = false, isAuto = false) {
-    const state = await getState(this.context);
+    const state = await getState(this.context, this.lastChromeStatus);
     this.updateStatusBar(state);
     if (this.view) {
       this.view.webview.postMessage({ type: 'state', state, toast, isErr, isAuto });
@@ -677,6 +694,58 @@ class MoonAgyViewProvider {
             await this.pushState('Detected Local LLMs & restarted Gateway!');
             break;
           }
+          case 'refreshAllModels': {
+            await ensureGatewayOnline();
+            const res = await httpJson('/api/v1/providers/refresh', 'POST', { force: true }, 25000);
+            if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+            const added = Number(res.data?.addedCount || 0);
+            await this.pushState(added > 0 ? `Added ${added} new model(s) & synced!` : 'All models are up to date.');
+            break;
+          }
+          case 'searchAiToggleModel': {
+            const saved = this.context
+              ? this.context.globalState.get('moonagy.searchAiSettings', DEFAULT_SEARCH_AI_SETTINGS)
+              : DEFAULT_SEARCH_AI_SETTINGS;
+            if (msg.action === 'remove') {
+              await removeSearchAiProvider({ httpJson, ensureGatewayOnline });
+              await this.pushState('Removed Google Search AI Mode from picker.');
+            } else {
+              await upsertSearchAiProvider({ settings: saved, httpJson, ensureGatewayOnline });
+              await this.pushState('Added Google Search AI Mode to Model Picker!');
+            }
+            break;
+          }
+          case 'searchAiSaveSettings': {
+            const norm = normalizeSearchAiSettings({
+              cdpUrl: msg.cdpUrl,
+              backgroundTab: msg.backgroundTab,
+              emulateTools: msg.emulateTools,
+            });
+            if (this.context) {
+              await this.context.globalState.update('moonagy.searchAiSettings', norm);
+            }
+            const providers = await fetchMaskedProviders();
+            if (getSearchAiSummary(providers).added) {
+              await upsertSearchAiProvider({ settings: norm, httpJson, ensureGatewayOnline });
+              await this.pushState('Browser Bridge settings saved & model synced!');
+            } else {
+              await this.pushState('Browser Bridge settings saved.');
+            }
+            break;
+          }
+          case 'searchAiCheckChrome': {
+            const norm = normalizeSearchAiSettings({
+              cdpUrl: msg.cdpUrl || (this.context && this.context.globalState.get('moonagy.searchAiSettings', DEFAULT_SEARCH_AI_SETTINGS).cdpUrl),
+            });
+            const status = await checkChromeRemoteDebugging(norm.cdpUrl);
+            this.lastChromeStatus = { ...status, cdpUrl: norm.cdpUrl };
+            if (status.ok) {
+              await this.pushState(`Chrome detected: ${status.browser}`);
+            } else {
+              await this.pushState(`Chrome check failed: ${status.error}`, true);
+            }
+            break;
+          }
           case 'connectGemini':
           case 'addProvider': {
             const guided = msg.type === 'connectGemini' || msg.action === 'connectGemini';
@@ -730,78 +799,137 @@ function getHtml() {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
+  :root {
+    --radius-card: 8px;
+    --radius-control: 5px;
+    --surface-subtle: rgba(128, 128, 128, 0.08);
+    --border-subtle: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+    --muted: var(--vscode-descriptionForeground);
+  }
   * { box-sizing: border-box; }
   body {
-    margin: 0; padding: 2px 8px 8px;
+    margin: 0; padding: 6px 10px 14px;
     color: var(--vscode-foreground);
     background: var(--vscode-sideBar-background);
     font-family: var(--vscode-font-family);
     font-size: 12px; line-height: 1.45;
   }
-  .wrap { display: grid; gap: 5px; }
-  .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-  .badge {
-    padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700;
-    border: 1px solid var(--vscode-panel-border);
+  .wrap { display: grid; gap: 8px; }
+  .topbar {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;
+    background: var(--vscode-sideBar-background);
+    padding: 4px 0;
   }
-  .ok { color: #5ec269; border-color: rgba(94, 194, 105, 0.45); }
-  .err { color: var(--vscode-errorForeground, #f48771); border-color: rgba(244, 135, 113, 0.45); }
-  .warn { color: #e2b93b; border-color: rgba(226, 185, 59, 0.45); }
-  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 2px; }
+  .tabs { display: flex; gap: 2px; }
   .tab {
-    background: transparent; color: var(--vscode-descriptionForeground);
-    border: 1px solid transparent; border-radius: 4px; padding: 2px 7px; cursor: pointer; font-size: 11px;
+    background: transparent; color: var(--muted);
+    border: 1px solid transparent; border-radius: var(--radius-control);
+    padding: 4px 8px; cursor: pointer; font-size: 11px; font-weight: 500;
   }
+  .tab:hover { color: var(--vscode-foreground); background: var(--surface-subtle); }
   .tab.active {
     color: var(--vscode-foreground);
-    background: var(--vscode-list-activeSelectionBackground, rgba(128,128,128,0.2));
+    background: var(--vscode-list-activeSelectionBackground, rgba(128, 128, 128, 0.22));
+    border-color: var(--border-subtle);
+    font-weight: 600;
   }
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700;
+    letter-spacing: 0.02em;
+    border: 1px solid var(--border-subtle);
+  }
+  .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .ok { color: #5ec269; border-color: rgba(94, 194, 105, 0.45); background: rgba(94, 194, 105, 0.08); }
+  .err { color: var(--vscode-errorForeground, #f48771); border-color: rgba(244, 135, 113, 0.45); background: rgba(244, 135, 113, 0.08); }
+  .warn { color: #e2b93b; border-color: rgba(226, 185, 59, 0.45); background: rgba(226, 185, 59, 0.08); }
+  .info { color: var(--vscode-textLink-foreground, #4ea1ff); border-color: rgba(78, 161, 255, 0.4); background: rgba(78, 161, 255, 0.08); }
   .card {
-    border: 1px solid var(--vscode-panel-border);
+    border: 1px solid var(--border-subtle);
     background: var(--vscode-editor-background);
-    border-radius: 6px; padding: 7px; display: grid; gap: 5px;
+    border-radius: var(--radius-card);
+    padding: 10px; display: grid; gap: 8px;
   }
+  details.card { padding: 0; gap: 0; }
+  details.card > summary {
+    list-style: none; cursor: pointer; padding: 10px;
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    font-weight: 600;
+  }
+  details.card > summary::-webkit-details-marker { display: none; }
+  details.card > summary .chev { transition: transform 0.15s ease; color: var(--muted); }
+  details.card[open] > summary .chev { transform: rotate(180deg); }
+  .card-body { padding: 0 10px 10px; display: grid; gap: 8px; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
   .title { font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-  .muted { color: var(--vscode-descriptionForeground); font-size: 11px; }
+  .muted { color: var(--muted); font-size: 11px; }
   .mono { font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; }
+  .stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .stat-tile {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px; padding: 6px 8px;
+    display: grid; gap: 1px;
+  }
+  .stat-val { font-size: 13px; font-weight: 700; line-height: 1.2; }
+  .stat-lbl { font-size: 10px; color: var(--muted); }
   .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .btns.two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   button.btn {
-    border: 1px solid var(--vscode-button-border, transparent);
+    border: 1px solid var(--vscode-button-border, var(--border-subtle));
     background: var(--vscode-button-secondaryBackground);
     color: var(--vscode-button-secondaryForeground);
-    border-radius: 4px; padding: 5px 9px; cursor: pointer; font-size: 11px;
+    border-radius: var(--radius-control); padding: 6px 10px; cursor: pointer; font-size: 11px; font-weight: 500;
   }
+  button.btn:hover:not(:disabled) { filter: brightness(1.08); }
   button.btn.primary {
     background: var(--vscode-button-background);
     color: var(--vscode-button-foreground);
+    border-color: transparent;
   }
   button.btn.danger { color: var(--vscode-errorForeground, #f48771); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   .banner {
-    border-radius: 5px; padding: 7px 9px; font-size: 11px;
-    border: 1px solid var(--vscode-panel-border);
-    background: var(--vscode-inputValidation-warningBackground, rgba(226,185,59,0.12));
+    border-radius: 6px; padding: 8px 10px; font-size: 11px;
+    border: 1px solid var(--border-subtle);
+    background: var(--vscode-inputValidation-warningBackground, rgba(226, 185, 59, 0.12));
   }
   .banner.err {
-    background: var(--vscode-inputValidation-errorBackground, rgba(244,135,113,0.14));
+    background: var(--vscode-inputValidation-errorBackground, rgba(244, 135, 113, 0.14));
   }
   .field { display: grid; gap: 4px; }
-  .input-wrap { position: relative; display: flex; align-items: center; }
-  .input-wrap input { padding-right: 28px; }
-  .input-eye { position: absolute; right: 2px; width: 22px; height: 22px; }
+  .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .input-wrap { position: relative; display: flex; align-items: center; width: 100%; }
+  .input-wrap input { padding-right: 30px; }
+  .input-eye { position: absolute; right: 3px; width: 24px; height: 24px; }
   .input-eye:hover:not(:disabled) { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); border-color: transparent; }
-  input, select {
-    width: 100%; padding: 5px 7px; border-radius: 4px; font-size: 11px;
+  .select-wrap { position: relative; display: flex; align-items: center; width: 100%; }
+  .select-chev { position: absolute; right: 10px; color: var(--muted); pointer-events: none; }
+  input[type="text"], input[type="password"], input[type="search"], select {
+    width: 100%; padding: 6px 9px; border-radius: var(--radius-control); font-size: 11px;
     color: var(--vscode-input-foreground);
     background: var(--vscode-input-background);
-    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+    border: 1px solid var(--vscode-input-border, var(--border-subtle));
   }
-  .list { display: grid; gap: 5px; }
+  select {
+    appearance: none; -webkit-appearance: none;
+    padding: 6px 34px 6px 10px;
+    cursor: pointer;
+  }
+  select:disabled { opacity: 0.55; cursor: not-allowed; }
+  .steps-box {
+    background: var(--surface-subtle);
+    border: 1px dashed var(--border-subtle);
+    border-radius: 6px; padding: 8px 10px;
+    display: grid; gap: 3px; font-size: 11px; color: var(--muted);
+  }
+  .list { display: grid; gap: 6px; }
   .item {
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    padding: 6px 8px; border-radius: 6px; border: 1px solid var(--vscode-panel-border);
+    padding: 7px 9px; border-radius: 6px; border: 1px solid var(--border-subtle);
+    background: var(--surface-subtle);
   }
-  .item-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .item-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .account-name { overflow-wrap: anywhere; }
   .account-row { flex-wrap: wrap; gap: 4px 6px; }
   .account-row .account-name { flex: 1 1 100px; min-width: 0; }
@@ -813,11 +941,11 @@ function getHtml() {
   .account-active[aria-pressed="true"]:disabled { opacity: 1; }
   .account-activate:hover:not(:disabled) { color: var(--vscode-charts-yellow, #e5b648); background: var(--vscode-toolbar-hoverBackground); border-color: transparent; }
   .icon-btn:focus-visible, .switch input:focus-visible + .slider { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-  .switch { position: relative; display: inline-block; width: 32px; height: 18px; cursor: pointer; }
+  .switch { position: relative; display: inline-block; width: 32px; height: 18px; cursor: pointer; flex-shrink: 0; }
   .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
   .slider {
     position: absolute; inset: 0; border-radius: 999px; transition: 0.18s ease;
-    background: rgba(128, 128, 128, 0.35); border: 1px solid var(--vscode-panel-border);
+    background: rgba(128, 128, 128, 0.35); border: 1px solid var(--border-subtle);
   }
   .slider::before {
     content: ""; position: absolute; width: 12px; height: 12px; left: 2px; top: 2px;
@@ -832,7 +960,7 @@ function getHtml() {
     display: inline-flex; align-items: center; justify-content: center;
     width: 24px; height: 24px; padding: 0; border-radius: 5px;
     border: 1px solid transparent; background: transparent; cursor: pointer;
-    color: var(--vscode-descriptionForeground);
+    color: var(--muted);
   }
   .icon-btn:hover:not(:disabled) {
     color: var(--vscode-errorForeground, #f48771);
@@ -842,23 +970,27 @@ function getHtml() {
   .icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .chip {
     display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 10px;
-    border: 1px solid var(--vscode-panel-border); margin: 2px 3px 2px 0;
+    border: 1px solid var(--border-subtle); margin: 2px 3px 2px 0;
   }
   .hidden { display: none; }
-  .toast { font-size: 11px; }
+  .toast { font-size: 11px; min-height: 0; }
   #alerts:empty, .toast:empty { display: none; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="tabs" style="align-items:center;justify-content:space-between;flex-wrap:wrap">
-    <div style="display:flex;gap:4px">
-      <button class="tab active" data-tab="overview">Overview</button>
-      <button class="tab" data-tab="models">Models</button>
+  <div class="topbar">
+    <div class="tabs">
+      <button type="button" class="tab active" data-tab="overview">Overview</button>
+      <button type="button" class="tab" data-tab="models">Models</button>
+      <button type="button" class="tab" data-tab="settings">Settings</button>
     </div>
     <div style="display:flex;align-items:center;gap:6px">
+      <button type="button" id="btnRestart" class="icon-btn account-move" title="Restart Gateway" aria-label="Restart Gateway">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+      </button>
       <span id="gwBadge" class="badge">...</span>
-      <label class="switch" title="Turn MoonAGY ON/OFF (auto-manages Gateway, Windows Env & Sync)">
+      <label class="switch" title="Turn MoonAGY ON/OFF (auto-manages Gateway, Windows Env &amp; Sync)">
         <input id="masterSwitch" type="checkbox" checked />
         <span class="slider"></span>
       </label>
@@ -870,18 +1002,6 @@ function getHtml() {
 
   <div id="tab-overview" class="wrap">
     <div class="card">
-      <div class="title"><span>Auto Status</span><span id="verText" class="mono muted"></span></div>
-      <div id="summaryText" class="muted">Loading...</div>
-      <div class="title" style="font-weight:400">
-        <span class="muted">Windows Routing &amp; API Key</span>
-        <span id="envBadge" class="badge">...</span>
-      </div>
-      <div class="btns">
-        <button id="btnRestart" class="btn">Restart Gateway</button>
-      </div>
-    </div>
-
-    <div class="card">
       <div class="title">
         <span>ChatGPT Subscription</span>
         <div class="item-actions">
@@ -889,9 +1009,9 @@ function getHtml() {
             <svg id="fillFirstIcon" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4h10M3 8h7M3 12h4"/></svg>
             <svg id="roundRobinIcon" class="hidden" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h11m-3-3 3 3-3 3M14 11H3m3-3-3 3 3 3"/></svg>
           </button>
-        <button type="button" id="btnChatgptLogin" class="icon-btn account-activate" title="Sign in with ChatGPT" aria-label="Sign in with ChatGPT">
-          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
-        </button>
+          <button type="button" id="btnChatgptLogin" class="icon-btn account-activate" title="Sign in with ChatGPT" aria-label="Sign in with ChatGPT">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
+          </button>
         </div>
       </div>
       <div id="accountsList" class="list muted">Loading accounts...</div>
@@ -899,62 +1019,133 @@ function getHtml() {
 
     <div class="card">
       <div class="title">
-        <span>Claude (Anthropic API Key)</span>
-        <span id="claudeBadge" class="badge">...</span>
+        <span>Google Search AI Mode</span>
+        <span id="searchAiBadge" class="badge warn">NOT ADDED</span>
       </div>
-      <div id="claudeStatus" class="muted">Checking...</div>
-      <div class="field">
-        <label class="muted" for="claudeApiKeyInput">API Key (Anthropic Console &middot; pay-per-use)</label>
-        <div class="input-wrap">
-          <input id="claudeApiKeyInput" type="password" placeholder="sk-ant-..." autocomplete="off" />
-          <button type="button" id="btnToggleClaudeKey" class="icon-btn input-eye" title="Show API Key" aria-label="Show API Key">
-            <svg id="claudeEyeOpenIcon" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-            <svg id="claudeEyeOffIcon" class="hidden" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-          </button>
+      <div id="searchAiSummaryText" class="muted">Add Google Search AI Mode to Antigravity's model picker and configure the Chrome Browser Bridge in Settings.</div>
+      <div class="btns">
+        <button type="button" id="btnSearchAiAdd" class="btn primary">Add Model to Picker</button>
+        <button type="button" id="btnSearchAiRemove" class="btn danger hidden">Remove</button>
+        <button type="button" id="btnSearchAiOpenSettings" class="btn">Browser Settings</button>
+      </div>
+    </div>
+
+    <details id="claudeCard" class="card">
+      <summary>
+        <span>Claude (Anthropic API)</span>
+        <div style="display:flex;align-items:center;gap:6px">
+          <span id="claudeBadge" class="badge">...</span>
+          <svg class="chev" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
+        </div>
+      </summary>
+      <div class="card-body">
+        <div id="claudeStatus" class="muted">Checking...</div>
+        <div class="field">
+          <label class="muted" for="claudeApiKeyInput">API Key (Anthropic Console &middot; pay-per-use)</label>
+          <div class="input-wrap">
+            <input id="claudeApiKeyInput" type="password" placeholder="sk-ant-..." autocomplete="off" />
+            <button type="button" id="btnToggleClaudeKey" class="icon-btn input-eye" title="Show API Key" aria-label="Show API Key">
+              <svg id="claudeEyeOpenIcon" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg id="claudeEyeOffIcon" class="hidden" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="btns">
+          <button type="button" id="btnSaveClaudeKey" class="btn primary">Add &amp; Sync</button>
+          <button type="button" id="btnRefreshClaudeModels" class="btn hidden">Refresh Models</button>
         </div>
       </div>
+    </details>
+
+    <div class="card">
+      <div class="title"><span>Quick Connect</span></div>
+      <div class="btns two-col">
+        <button type="button" id="connectGemini" class="btn primary">Gemini Chat</button>
+        <button type="button" id="btnDetectLocal" class="btn">Detect Local LLM</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-models" class="wrap hidden">
+    <div class="card">
+      <div class="title">
+        <span>Models</span>
+        <div class="item-actions">
+          <span id="modelsCount" class="muted"></span>
+          <button type="button" id="btnModelsRefresh" class="btn" style="padding:3px 8px">Refresh</button>
+        </div>
+      </div>
+      <input id="modelsFilter" type="search" placeholder="Filter models or providers..." />
+      <div id="modelsList" class="list"></div>
+    </div>
+  </div>
+
+  <div id="tab-settings" class="wrap hidden">
+    <div class="card">
+      <div class="title">
+        <span>Google Search AI Mode &middot; Browser Bridge</span>
+        <span id="chromeStatusBadge" class="badge warn">UNCHECKED</span>
+      </div>
+      <div id="chromeStatusDetail" class="muted">Configure Chrome Remote Debugging for background AI Mode chat.</div>
+      <div class="field">
+        <label class="muted" for="searchAiCdpUrl">Chrome Remote Debugging URL</label>
+        <input id="searchAiCdpUrl" type="text" placeholder="http://127.0.0.1:9222" />
+      </div>
+      <div class="row-between">
+        <span class="muted">Open in background tab</span>
+        <label class="switch">
+          <input id="searchAiBgTab" type="checkbox" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="row-between">
+        <span class="muted">Emulate read-only tools (<span class="mono">read_file</span>, <span class="mono">list_directory</span>)</span>
+        <label class="switch">
+          <input id="searchAiEmulateTools" type="checkbox" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
       <div class="btns">
-        <button type="button" id="btnSaveClaudeKey" class="btn primary">Add &amp; Sync</button>
-        <button type="button" id="btnRefreshClaudeModels" class="btn hidden">Refresh Models</button>
+        <button type="button" id="btnSearchAiSave" class="btn primary">Save Settings</button>
+        <button type="button" id="btnSearchAiCheck" class="btn">Check Chrome</button>
+        <button type="button" id="btnSearchAiSync" class="btn">Add / Sync Model</button>
+      </div>
+      <div class="steps-box">
+        <div><strong>Chrome setup:</strong></div>
+        <div>1. Open <span class="mono">chrome://inspect/#remote-debugging</span> in Chrome</div>
+        <div>2. Enable <strong>Allow remote debugging for this browser instance</strong></div>
+        <div>3. Click <strong>Check Chrome</strong> above</div>
       </div>
     </div>
 
     <div class="card">
-      <div class="title"><span>Local LLM (Ollama / LM Studio)</span></div>
-      <div class="btns">
-        <button id="btnDetectLocal" class="btn">Detect Local LLM</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="title"><span>Add API Provider</span></div>
+      <div class="title"><span>Add Custom API Provider</span></div>
       <div class="field">
-        <button type="button" id="connectGemini" class="btn primary">Connect Gemini Chat</button>
-        <div class="muted">Google AI Studio API key required. API quotas and billing apply.</div>
-      </div>
-      <div class="field">
-        <label class="muted">Preset</label>
-        <select id="presetInput">
-          <option value="openrouter">openrouter</option>
-          <option value="openai">openai</option>
-          <option value="anthropic">anthropic</option>
-          <option value="deepseek">deepseek</option>
-          <option value="deepseek-v4">deepseek-v4</option>
-          <option value="gemini">gemini</option>
-          <option value="qwen">qwen</option>
-          <option value="groq">groq</option>
-          <option value="together">together</option>
-          <option value="fireworks">fireworks</option>
-          <option value="zai">zai</option>
-          <option value="kimi">kimi</option>
-        </select>
+        <label class="muted" for="presetInput">Preset</label>
+        <div class="select-wrap">
+          <select id="presetInput">
+            <option value="openrouter">openrouter</option>
+            <option value="openai">openai</option>
+            <option value="anthropic">anthropic</option>
+            <option value="deepseek">deepseek</option>
+            <option value="deepseek-v4">deepseek-v4</option>
+            <option value="gemini">gemini</option>
+            <option value="qwen">qwen</option>
+            <option value="groq">groq</option>
+            <option value="together">together</option>
+            <option value="fireworks">fireworks</option>
+            <option value="zai">zai</option>
+            <option value="kimi">kimi</option>
+          </select>
+          <svg class="select-chev" aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
+        </div>
       </div>
       <div class="field">
-        <label class="muted">Model ID</label>
+        <label class="muted" for="modelInput">Model ID</label>
         <input id="modelInput" type="text" placeholder="e.g. anthropic/claude-sonnet-4.5" />
       </div>
       <div class="field">
-        <label class="muted">API Key</label>
+        <label class="muted" for="apiKeyInput">API Key</label>
         <div class="input-wrap">
           <input id="apiKeyInput" type="password" placeholder="sk-..." />
           <button type="button" id="btnToggleApiKey" class="icon-btn input-eye" title="Show API Key" aria-label="Show API Key">
@@ -964,15 +1155,19 @@ function getHtml() {
         </div>
       </div>
       <div class="btns">
-        <button id="btnAddProvider" class="btn primary">Add &amp; Sync</button>
+        <button type="button" id="btnAddProvider" class="btn primary">Add &amp; Sync</button>
       </div>
     </div>
-  </div>
 
-  <div id="tab-models" class="wrap hidden">
     <div class="card">
-      <div class="title"><span>Models</span><span id="modelsCount" class="muted"></span></div>
-      <div id="modelsList" class="list"></div>
+      <div class="title">
+        <span>System &amp; Windows Routing</span>
+        <span id="envBadge" class="badge">...</span>
+      </div>
+      <div class="muted">Manages Windows user environment variables and Antigravity IDE/CLI sync.</div>
+      <div class="btns">
+        <button type="button" id="btnSettingsRestart" class="btn">Restart Gateway</button>
+      </div>
     </div>
   </div>
 </div>
@@ -981,21 +1176,31 @@ function getHtml() {
 const vscode = acquireVsCodeApi();
 let busy = false;
 let accountMarkup;
+let lastState = null;
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
+function switchTab(tab) {
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tab));
+  ['overview', 'models', 'settings'].forEach((k) => {
+    document.getElementById('tab-' + k).classList.toggle('hidden', k !== tab);
+  });
+}
+
 function setBusy(v, msg, isErr) {
   busy = v;
-  document.querySelectorAll('button.btn, #btnChatgptLogin, #poolSettings').forEach((b) => { b.disabled = v; });
-  const ms = document.getElementById('masterSwitch');
-  if (ms) ms.disabled = v;
+  document.querySelectorAll('button.btn, #btnRestart, #btnChatgptLogin, #poolSettings, #presetInput').forEach((b) => { b.disabled = v; });
+  ['masterSwitch', 'searchAiBgTab', 'searchAiEmulateTools'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = v;
+  });
   document.querySelectorAll('#accountsList [data-toggle], #accountsList [data-action]').forEach((el) => { el.disabled = v || el.dataset.locked === 'true'; });
   if (msg !== undefined) {
     const t = document.getElementById('toast');
     t.textContent = msg || '';
-    t.style.color = isErr ? 'var(--vscode-errorForeground, #f48771)' : 'var(--vscode-descriptionForeground)';
+    t.style.color = isErr ? 'var(--vscode-errorForeground, #f48771)' : 'var(--muted)';
   }
 }
 
@@ -1006,22 +1211,37 @@ function send(type, payload, loadingMsg) {
 }
 
 document.querySelectorAll('.tab').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const tab = btn.dataset.tab;
-    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === btn));
-    ['overview', 'models'].forEach((k) => {
-      document.getElementById('tab-' + k).classList.toggle('hidden', k !== tab);
-    });
-  });
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
 document.getElementById('masterSwitch').addEventListener('change', (e) => {
   const enabled = Boolean(e.target.checked);
   send('toggleMaster', { enabled }, enabled ? 'Enabling MoonAGY...' : 'Disabling MoonAGY...');
 });
+document.getElementById('btnModelsRefresh').addEventListener('click', () => send('refreshAllModels', {}, 'Scanning for new models...'));
 document.getElementById('btnRestart').addEventListener('click', () => send('gatewayRestart', {}, 'Restarting Gateway...'));
+document.getElementById('btnSettingsRestart').addEventListener('click', () => send('gatewayRestart', {}, 'Restarting Gateway...'));
 document.getElementById('btnChatgptLogin').addEventListener('click', () => send('chatgptLogin', {}, 'Opening ChatGPT sign-in...'));
 document.getElementById('btnDetectLocal').addEventListener('click', () => send('detectLocal', {}, 'Scanning Local LLMs...'));
+document.getElementById('btnSearchAiOpenSettings').addEventListener('click', () => switchTab('settings'));
+document.getElementById('btnSearchAiAdd').addEventListener('click', () => send('searchAiToggleModel', { action: 'add' }, 'Syncing Google Search AI Mode...'));
+document.getElementById('btnSearchAiRemove').addEventListener('click', () => send('searchAiToggleModel', { action: 'remove' }, 'Removing Google Search AI Mode...'));
+document.getElementById('btnSearchAiSync').addEventListener('click', () => send('searchAiToggleModel', { action: 'add' }, 'Syncing Google Search AI Mode...'));
+document.getElementById('btnSearchAiSave').addEventListener('click', () => {
+  send('searchAiSaveSettings', {
+    cdpUrl: document.getElementById('searchAiCdpUrl').value,
+    backgroundTab: document.getElementById('searchAiBgTab').checked,
+    emulateTools: document.getElementById('searchAiEmulateTools').checked,
+  }, 'Saving Browser Bridge settings...');
+});
+document.getElementById('btnSearchAiCheck').addEventListener('click', () => {
+  send('searchAiCheckChrome', {
+    cdpUrl: document.getElementById('searchAiCdpUrl').value,
+  }, 'Checking Chrome Remote Debugging...');
+});
+document.getElementById('modelsFilter').addEventListener('input', () => {
+  if (lastState) renderModels(lastState);
+});
 document.getElementById('btnToggleClaudeKey').addEventListener('click', () => {
   const input = document.getElementById('claudeApiKeyInput');
   const show = input.type === 'password';
@@ -1060,54 +1280,26 @@ document.getElementById('btnAddProvider').addEventListener('click', () => {
   document.getElementById('apiKeyInput').value = '';
 });
 
-function render(state) {
+function renderModels(state) {
   const ov = state.overview || {};
   const doc = state.doctor || {};
-  const env = state.env || {};
-  const autoEnabled = state.autoEnabled !== false;
   const providers = Array.isArray(state.providers) ? state.providers : [];
-
-  document.getElementById('masterSwitch').checked = autoEnabled;
-
-  const gw = document.getElementById('gwBadge');
-  gw.className = 'badge ' + (ov.online ? 'ok' : 'err');
-  gw.textContent = ov.online ? 'ONLINE' : 'OFFLINE';
-
-  const eb = document.getElementById('envBadge');
-  eb.className = 'badge ' + (env.envEnabled ? 'ok' : 'warn');
-  eb.textContent = env.envEnabled ? 'ENABLED' : 'DISABLED';
-
-  document.getElementById('verText').textContent = doc.version ? ('v' + doc.version) : '';
-
   const liveModels = Array.isArray(ov.liveModels) ? ov.liveModels : [];
   const syncedKeys = Array.isArray(doc.syncedKeys) ? doc.syncedKeys : [];
-  const alerts = [];
-  if (!autoEnabled) {
-    alerts.push('<div class="banner">MoonAGY is OFF. Turn on the switch above to auto-start Gateway and routing.</div>');
-  } else {
-    if (env.envEnabled && !state.processEnvReady) {
-      alerts.push('<div class="banner" style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span>Windows routing &amp; <span class="mono">GEMINI_API_KEY</span> are set. Restart Antigravity once to apply.</span><button type="button" id="btnRelaunchIde" class="btn primary" style="flex-shrink:0">Restart</button></div>');
-    }
-    if (!ov.online) {
-      alerts.push('<div class="banner err">Gateway is offline. Starting automatically...</div>');
-    }
-  }
-  document.getElementById('alerts').innerHTML = alerts.join('');
-  const relaunchBtn = document.getElementById('btnRelaunchIde');
-  if (relaunchBtn) {
-    relaunchBtn.addEventListener('click', () => send('relaunchAntigravity', {}, 'Restarting Antigravity...'));
-  }
-
-  document.getElementById('summaryText').textContent =
-    'Live RAM: ' + liveModels.length + ' | Synced: ' + syncedKeys.length + ' | IDE sync: ' + (doc.ideInSync ? 'OK' : 'Pending');
 
   document.getElementById('modelsCount').textContent = liveModels.length + ' live / ' + syncedKeys.length + ' synced';
+  const query = (document.getElementById('modelsFilter').value || '').trim().toLowerCase();
   const listEl = document.getElementById('modelsList');
   const rows = [];
   providers.forEach((p) => {
+    const pName = String(p.name || p.id || '');
     (p.models || []).forEach((m) => {
+      const mLabel = String(m.label || m.id || '');
+      if (query && !mLabel.toLowerCase().includes(query) && !pName.toLowerCase().includes(query) && !String(m.id || '').toLowerCase().includes(query)) {
+        return;
+      }
       rows.push(
-        '<div class="item"><div><div class="mono">' + esc(m.label || m.id) + '</div><div class="muted">' + esc(p.name || p.id) + '</div></div>' +
+        '<div class="item"><div><div class="mono">' + esc(mLabel) + '</div><div class="muted">' + esc(pName) + '</div></div>' +
         '<div class="item-actions">' +
         '<label class="switch" title="' + (m.enabled ? 'Enabled — click to disable' : 'Disabled — click to enable') + '">' +
         '<input type="checkbox" data-provider="' + esc(p.id) + '" data-model="' + esc(m.id) + '" ' + (m.enabled ? 'checked' : '') + ' />' +
@@ -1115,7 +1307,7 @@ function render(state) {
         '<button type="button" class="icon-btn account-move" title="Test model" aria-label="Test model" data-test-provider="' + esc(p.id) + '" data-test-model="' + esc(m.id) + '">' +
         '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
         '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></button>' +
-        '<button class="icon-btn" title="Delete model" data-del-provider="' + esc(p.id) + '" data-del-model="' + esc(m.id) + '">' +
+        '<button type="button" class="icon-btn" title="Delete model" data-del-provider="' + esc(p.id) + '" data-del-model="' + esc(m.id) + '">' +
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
         '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>' +
         '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>' +
@@ -1140,10 +1332,88 @@ function render(state) {
         send('deleteModel', { providerId: btn.dataset.delProvider, modelId: btn.dataset.delModel }, 'Deleting model...');
       });
     });
+  } else if (query) {
+    listEl.innerHTML = '<div class="muted">No models match "' + esc(query) + '".</div>';
   } else if (syncedKeys.length) {
     listEl.innerHTML = '<div>' + syncedKeys.map((k) => '<span class="chip mono">' + esc(k) + '</span>').join('') + '</div><div class="muted">Start or Restart Gateway to toggle individual models.</div>';
   } else {
     listEl.innerHTML = '<div class="muted">No models yet. Open the Overview tab to add one.</div>';
+  }
+}
+
+function render(state) {
+  lastState = state;
+  const ov = state.overview || {};
+  const doc = state.doctor || {};
+  const env = state.env || {};
+  const autoEnabled = state.autoEnabled !== false;
+  const providers = Array.isArray(state.providers) ? state.providers : [];
+
+  document.getElementById('masterSwitch').checked = autoEnabled;
+
+  const gw = document.getElementById('gwBadge');
+  gw.className = 'badge ' + (ov.online ? 'ok' : 'err');
+  gw.textContent = ov.online ? 'ONLINE' : 'OFFLINE';
+
+  const eb = document.getElementById('envBadge');
+  eb.className = 'badge ' + (env.envEnabled ? 'ok' : 'warn');
+  eb.textContent = env.envEnabled ? 'ENABLED' : 'DISABLED';
+
+  const liveModels = Array.isArray(ov.liveModels) ? ov.liveModels : [];
+  const syncedKeys = Array.isArray(doc.syncedKeys) ? doc.syncedKeys : [];
+  const alerts = [];
+  if (!autoEnabled) {
+    alerts.push('<div class="banner">MoonAGY is OFF. Turn on the switch above to auto-start Gateway and routing.</div>');
+  } else {
+    if (env.envEnabled && !state.processEnvReady) {
+      alerts.push('<div class="banner" style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span>Windows routing &amp; <span class="mono">GEMINI_API_KEY</span> are set. Restart Antigravity once to apply.</span><button type="button" id="btnRelaunchIde" class="btn primary" style="flex-shrink:0">Restart</button></div>');
+    }
+    if (!ov.online) {
+      alerts.push('<div class="banner err">Gateway is offline. Starting automatically...</div>');
+    }
+  }
+  document.getElementById('alerts').innerHTML = alerts.join('');
+  const relaunchBtn = document.getElementById('btnRelaunchIde');
+  if (relaunchBtn) {
+    relaunchBtn.addEventListener('click', () => send('relaunchAntigravity', {}, 'Restarting Antigravity...'));
+  }
+
+  renderModels(state);
+
+  const searchAi = state.searchAi || {};
+  const saSummary = searchAi.summary || {};
+  const saSettings = searchAi.settings || {};
+  const saChrome = searchAi.chrome || null;
+  const saBadge = document.getElementById('searchAiBadge');
+  saBadge.className = 'badge ' + (saSummary.added ? (saSummary.enabled ? 'ok' : 'warn') : 'warn');
+  saBadge.textContent = saSummary.added ? (saSummary.enabled ? 'ADDED' : 'DISABLED') : 'NOT ADDED';
+  document.getElementById('btnSearchAiAdd').textContent = saSummary.added ? 'Sync Model' : 'Add Model to Picker';
+  document.getElementById('btnSearchAiRemove').classList.toggle('hidden', !saSummary.added);
+  document.getElementById('searchAiSummaryText').textContent = saSummary.added
+    ? ('Synced as ' + (saSummary.alias || 'google-search-ai') + ' -> ' + (saSummary.baseUrl || 'http://127.0.0.1:9222') + '. Configure Chrome Remote Debugging in Settings.')
+    : 'Add Google Search AI Mode to Antigravity\'s model picker and configure Chrome Browser Bridge in Settings.';
+
+  const cdpInput = document.getElementById('searchAiCdpUrl');
+  if (document.activeElement !== cdpInput) {
+    cdpInput.value = saSettings.cdpUrl || 'http://127.0.0.1:9222';
+  }
+  document.getElementById('searchAiBgTab').checked = saSettings.backgroundTab !== false;
+  document.getElementById('searchAiEmulateTools').checked = saSettings.emulateTools !== false;
+
+  const chromeBadge = document.getElementById('chromeStatusBadge');
+  const chromeDetail = document.getElementById('chromeStatusDetail');
+  if (!saChrome) {
+    chromeBadge.className = 'badge info';
+    chromeBadge.textContent = 'UNCHECKED';
+    chromeDetail.textContent = 'Click Check Chrome to verify Remote Debugging on ' + (saSettings.cdpUrl || 'http://127.0.0.1:9222') + '.';
+  } else if (saChrome.ok) {
+    chromeBadge.className = 'badge ok';
+    chromeBadge.textContent = 'CHROME READY';
+    chromeDetail.textContent = 'Connected to ' + (saChrome.browser || 'Chrome') + (saChrome.protocolVersion ? (' (CDP ' + saChrome.protocolVersion + ')') : '') + '.';
+  } else {
+    chromeBadge.className = 'badge err';
+    chromeBadge.textContent = 'NOT CONNECTED';
+    chromeDetail.textContent = saChrome.error || 'Chrome Remote Debugging is not reachable.';
   }
 
   const chatgpt = state.chatgpt;
@@ -1263,7 +1533,17 @@ function activate(context) {
   );
 
   ensureReady(context)
-    .then(() => getState(context))
+    .then(() => {
+      httpJson('/api/v1/providers/refresh', 'POST', {}, 20000)
+        .then((res) => {
+          if (res.ok && res.data && res.data.addedCount > 0) {
+            return provider.pushState(`Auto-added ${res.data.addedCount} new model(s)!`);
+          }
+          return null;
+        })
+        .catch(() => {});
+      return getState(context);
+    })
     .then((s) => provider.updateStatusBar(s))
     .catch(() => {});
 }
