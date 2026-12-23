@@ -10,6 +10,7 @@ import (
 	"io"
 	"moonagy/internal/adapters/outbound/vault"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"moonagy/internal/adapters/outbound/antigravity"
 	"moonagy/internal/adapters/outbound/auth"
+	"moonagy/internal/adapters/outbound/searchai"
 	"moonagy/internal/domain/config"
 )
 
@@ -799,5 +801,237 @@ func cmdChatGPT(args []string) error {
 		return nil
 	default:
 		return fmt.Errorf("unknown chatgpt subcommand %q", sub)
+	}
+}
+
+const (
+	searchAIProviderID   = "google-search-ai"
+	searchAIProviderName = "Google Search AI Mode"
+	searchAIModelID      = "google-search-ai-mode"
+	searchAIModelAlias   = "google-search-ai"
+	defaultSearchAICDP   = "http://127.0.0.1:9222"
+)
+
+func normalizeSearchAICDPURL(raw string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		trimmed = defaultSearchAICDP
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid Chrome CDP URL: %w", err)
+	}
+	if u.Scheme != "http" {
+		return "", errors.New("Chrome CDP URL must use http://")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		return "", fmt.Errorf("Chrome CDP URL must target loopback (127.0.0.1, localhost, or ::1), got %q", u.Hostname())
+	}
+	if u.Port() == "" {
+		return "", errors.New("Chrome CDP URL must include a port (e.g. http://127.0.0.1:9222)")
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+func resolveSearchAICDPURL(cfg config.Config, override string) (string, error) {
+	if strings.TrimSpace(override) != "" {
+		return normalizeSearchAICDPURL(override)
+	}
+	for _, p := range cfg.Providers {
+		if p.ID == searchAIProviderID && strings.TrimSpace(p.BaseURL) != "" {
+			return normalizeSearchAICDPURL(p.BaseURL)
+		}
+	}
+	return defaultSearchAICDP, nil
+}
+
+func cmdSearchAI(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: moonagy search-ai <add|remove|launch|status> [flags]")
+	}
+	sub := args[0]
+	rest := args[1:]
+
+	fs := flag.NewFlagSet("search-ai", flag.ExitOnError)
+	cfgPath := fs.String("config", "", "Path to config.json vault")
+	cdpURLFlag := fs.String("cdp-url", "", "Loopback Chrome CDP URL (default http://127.0.0.1:9222)")
+	emulateTools := fs.Bool("emulate-tools", true, "Emulate read-only tools (read_file, list_directory)")
+	headless := fs.Bool("headless", false, "Launch dedicated Chrome in headless mode")
+	syncFlag := fs.Bool("sync", false, "Apply Antigravity sync after saving")
+	jsonOut := fs.Bool("json", false, "Emit JSON output")
+	_ = fs.Parse(rest)
+
+	store, err := vault.NewStore(*cfgPath)
+	if err != nil {
+		return err
+	}
+
+	switch sub {
+	case "add":
+		cdpURL, err := normalizeSearchAICDPURL(*cdpURLFlag)
+		if err != nil {
+			return err
+		}
+		var emulated []string
+		if *emulateTools {
+			emulated = []string{"read_file", "list_directory"}
+		}
+		prov := config.ProviderConfig{
+			ID:       searchAIProviderID,
+			Name:     searchAIProviderName,
+			Enabled:  true,
+			API:      "openai-compatible",
+			BaseURL:  cdpURL,
+			AuthType: "none",
+			Source:   "manual",
+			Models: []config.ModelConfig{
+				{
+					ID:            searchAIModelID,
+					Alias:         searchAIModelAlias,
+					Name:          searchAIProviderName,
+					Enabled:       true,
+					Inputs:        []string{"text"},
+					ContextWindow: 32000,
+					MaxTokens:     8192,
+					DefaultMaxOut: 4096,
+					SupportsTools: true,
+					EmulatedTools: emulated,
+				},
+			},
+		}
+		cfg := store.Get()
+		replaced := false
+		for i := range cfg.Providers {
+			if cfg.Providers[i].ID == searchAIProviderID {
+				cfg.Providers[i] = prov
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			cfg.Providers = append(cfg.Providers, prov)
+		}
+		if err := store.Save(cfg); err != nil {
+			return err
+		}
+		if *syncFlag {
+			if _, serr := antigravity.ApplySync(store.Get()); serr != nil {
+				return serr
+			}
+		}
+		if *jsonOut {
+			b, _ := json.MarshalIndent(map[string]any{"ok": true, "provider": prov, "synced": *syncFlag}, "", "  ")
+			fmt.Println(string(b))
+			return nil
+		}
+		fmt.Printf("✓ Added %s (%s -> %s)\n", searchAIProviderName, searchAIProviderID, cdpURL)
+		if *syncFlag {
+			fmt.Println("✓ Synced to Antigravity")
+		}
+		return nil
+
+	case "remove":
+		cfg := store.Get()
+		filtered := make([]config.ProviderConfig, 0, len(cfg.Providers))
+		removed := false
+		for _, p := range cfg.Providers {
+			if p.ID == searchAIProviderID {
+				removed = true
+				continue
+			}
+			filtered = append(filtered, p)
+		}
+		cfg.Providers = filtered
+		if err := store.Save(cfg); err != nil {
+			return err
+		}
+		if *syncFlag {
+			if _, serr := antigravity.ApplySync(store.Get()); serr != nil {
+				return serr
+			}
+		}
+		if *jsonOut {
+			b, _ := json.MarshalIndent(map[string]any{"ok": true, "removed": removed, "synced": *syncFlag}, "", "  ")
+			fmt.Println(string(b))
+			return nil
+		}
+		if removed {
+			fmt.Printf("✓ Removed %s (%s)\n", searchAIProviderName, searchAIProviderID)
+		} else {
+			fmt.Printf("%s (%s) was not configured\n", searchAIProviderName, searchAIProviderID)
+		}
+		return nil
+
+	case "launch":
+		cdpURL, err := resolveSearchAICDPURL(store.Get(), *cdpURLFlag)
+		if err != nil {
+			return err
+		}
+		res, err := searchai.LaunchDedicatedChrome(context.Background(), cdpURL, *headless)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			b, _ := json.MarshalIndent(res, "", "  ")
+			fmt.Println(string(b))
+			return nil
+		}
+		mode := "login"
+		if res.Headless {
+			mode = "headless"
+		}
+		if res.AlreadyRunning {
+			fmt.Printf("✓ Chrome CDP already running on port %s (profile: %s)\n", res.Port, res.ProfileDir)
+		} else {
+			fmt.Printf("✓ Launched Chrome (%s mode) on port %s (profile: %s)\n", mode, res.Port, res.ProfileDir)
+		}
+		return nil
+
+	case "status":
+		cfg := store.Get()
+		cdpURL, err := resolveSearchAICDPURL(cfg, *cdpURLFlag)
+		if err != nil {
+			return err
+		}
+		configured := false
+		enabled := false
+		for _, p := range cfg.Providers {
+			if p.ID == searchAIProviderID {
+				configured = true
+				enabled = p.Enabled
+				break
+			}
+		}
+		wsURL, wsErr := searchai.ResolveBrowserWSURL(context.Background(), cdpURL, "")
+		connected := wsErr == nil && wsURL != ""
+		errMsg := ""
+		if wsErr != nil {
+			errMsg = wsErr.Error()
+		}
+		if *jsonOut {
+			b, _ := json.MarshalIndent(map[string]any{
+				"ok":         true,
+				"configured": configured,
+				"enabled":    enabled,
+				"cdpUrl":     cdpURL,
+				"connected":  connected,
+				"wsUrl":      wsURL,
+				"error":      errMsg,
+			}, "", "  ")
+			fmt.Println(string(b))
+			return nil
+		}
+		fmt.Printf("Provider   : configured=%v enabled=%v\n", configured, enabled)
+		fmt.Printf("CDP URL    : %s\n", cdpURL)
+		if connected {
+			fmt.Printf("Chrome CDP : connected (%s)\n", wsURL)
+		} else {
+			fmt.Printf("Chrome CDP : disconnected (%s)\n", errMsg)
+		}
+		return nil
+
+	default:
+		return errors.New("usage: moonagy search-ai <add|remove|launch|status> [flags]")
 	}
 }

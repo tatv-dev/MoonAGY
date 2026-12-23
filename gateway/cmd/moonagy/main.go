@@ -48,6 +48,8 @@ func main() {
 		err = cmdTestTools(args)
 	case "chatgpt":
 		err = cmdChatGPT(args)
+	case "search-ai":
+		err = cmdSearchAI(args)
 	case "sync-antigravity":
 		err = cmdSyncAntigravity(args)
 	case "status":
@@ -91,6 +93,7 @@ Usage:
   moonagy detect-local [--add] [--sync] [--json]    Detect local Ollama / LM Studio / vLLM / llama.cpp runtimes
   moonagy test-tools --provider <id> [--model id]   Verify tool-calling compatibility for a provider model
   moonagy chatgpt <login|import-codex|status|models|pool|enable|disable|reset-cooldown|use|logout>  Manage ChatGPT accounts, pool & models
+  moonagy search-ai <add|remove|launch|status> [--cdp-url ...] [--headless] [--sync]  Manage Google Search AI Mode Browser Bridge
   moonagy agy [--model <alias>] [agy args...]       Launch an isolated agy CLI session routed via moonagy
   moonagy sync-antigravity [--remove] [--unlock-orchestrator]  Sync models; optionally enable MoonAGY Orchestrator mode
   moonagy status                                               Show live gateway status & metrics (JSON)

@@ -55,14 +55,18 @@ moonagy chatgpt login && moonagy chatgpt models --add --sync
 
 | Command | Purpose |
 |---|---|
-| `moonagy serve` | Run the local gateway (`127.0.0.1:24180`) |
+| `moonagy serve [--port 24180] [--config path]` | Run the local gateway (`127.0.0.1:24180`) |
 | `moonagy add-provider [flags]` | Add or update a provider and models |
-| `moonagy detect-local [--add] [--sync]` | Scan localhost for Ollama, LM Studio, vLLM, and llama.cpp |
-| `moonagy test-tools --provider <id>` | Verify tool-calling compatibility |
-| `moonagy chatgpt <login\|status\|models\|use\|logout>` | Manage ChatGPT OAuth accounts and pool rotation |
+| `moonagy detect-local [--add] [--sync] [--json]` | Scan localhost for Ollama, LM Studio, vLLM, and llama.cpp |
+| `moonagy test-tools --provider <id> [--model <id>]` | Verify tool-calling compatibility |
+| `moonagy chatgpt <login\|import-codex\|status\|models\|pool\|enable\|disable\|reset-cooldown\|use\|logout>` | Manage ChatGPT OAuth accounts, pool rotation, and models |
+| `moonagy search-ai <add\|remove\|launch\|status> [--cdp-url ...] [--headless] [--sync]` | Configure Google Search AI Mode Browser Bridge & Chrome profile |
+| `moonagy agy [--model <alias>] [agy args...]` | Launch an isolated `agy` CLI session routed via MoonAGY |
 | `moonagy sync-antigravity [--remove] [--unlock-orchestrator]` | Sync models across App 2.0, IDE, and CLI |
 | `moonagy status` / `doctor [--json]` | Inspect gateway health and upstream probes |
-| `moonagy install` / `uninstall [--purge]` | Install or remove background service and integrations |
+| `moonagy install [--sync] [--unlock-orchestrator]` / `uninstall [--keep-settings] [--purge]` | Install or remove background service and integrations |
+| `moonagy install-plugin [--source ./plugin]` | Install MoonAGY Studio plugin (Sidecar UI, MCP, Rules, Skill) |
+| `moonagy mcp` | Run stdio MCP telemetry server for Antigravity |
 
 ## Optional Orchestrator Support
 
@@ -119,12 +123,6 @@ flowchart LR
     style providers fill:none,stroke:#475569,stroke-width:1.5px
 ```
 
-## Contributing
-
-1. Fork the repository and branch from `main`.
-2. Run `go vet ./... && go test -race ./...` in `gateway/` before opening a PR.
-3. For provider issues, attach redacted output from `moonagy doctor --json`.
-
 ## Author
 
-- **Author & maintainer:** [moonio.vn](https://moonio.vn) (`https://moonio.vn/moonagy`)
+- **Author & maintainer:** [moonio.vn](https://moonio.vn/) (https://moonio.vn/agy-tool)
