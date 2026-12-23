@@ -1391,7 +1391,7 @@ function render(state) {
   document.getElementById('btnSearchAiRemove').classList.toggle('hidden', !saSummary.added);
   document.getElementById('searchAiSummaryText').textContent = saSummary.added
     ? ('Synced as ' + (saSummary.alias || 'google-search-ai') + ' -> ' + (saSummary.baseUrl || 'http://127.0.0.1:9222') + '. Configure Chrome Remote Debugging in Settings.')
-    : 'Add Google Search AI Mode to Antigravity\'s model picker and configure Chrome Browser Bridge in Settings.';
+    : 'Add Google Search AI Mode to the Antigravity model picker and configure Chrome Browser Bridge in Settings.';
 
   const cdpInput = document.getElementById('searchAiCdpUrl');
   if (document.activeElement !== cdpInput) {

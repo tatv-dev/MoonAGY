@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   SEARCH_AI_PROVIDER_ID,
   DEFAULT_SEARCH_AI_SETTINGS,
@@ -98,4 +100,20 @@ test('checkChromeRemoteDebugging parses /json/version and handles connection fai
   });
   assert.equal(errRes.ok, false);
   assert.match(errRes.error, /ECONNREFUSED/);
+});
+
+test('rendered webview HTML script compiles with zero syntax errors and valid element IDs', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'extension.js'), 'utf8');
+  const start = src.indexOf('function getHtml()');
+  const end = src.indexOf('\nfunction activate(');
+  assert.ok(start >= 0 && end > start, 'getHtml() block not found');
+  const getHtml = new Function('crypto', src.slice(start, end) + '; return getHtml();');
+  const html = getHtml({ randomBytes: () => Buffer.alloc(16) });
+  const match = html.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+  assert.ok(match, 'rendered <script> not found');
+  assert.doesNotThrow(() => new Function(match[1]));
+  const body = html.slice(html.indexOf('<body>'), html.indexOf('<script'));
+  const ids = [...new Set([...match[1].matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]))];
+  const missing = ids.filter((id) => !body.includes(`id="${id}"`) && id !== 'btnRelaunchIde');
+  assert.deepEqual(missing, []);
 });
