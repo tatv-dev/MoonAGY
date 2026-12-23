@@ -2,9 +2,9 @@
 
 A local gateway (`127.0.0.1:24180`) and Antigravity plugin by [moonio.vn](https://moonio.vn) for running your own API keys, local LLMs (Ollama, LM Studio, vLLM, llama.cpp), and ChatGPT Subscription accounts directly inside Antigravity App 2.0, IDE, and CLI.
 
-| MoonAGY Panel in Antigravity IDE | Model Picker with MoonAGY Models |
-| :---: | :---: |
-| <img src="./docs/images/moonagy-panel.png" alt="MoonAGY panel in Antigravity IDE (account emails redacted)" width="360" /> | <img src="./docs/images/moonagy-model-picker.png" alt="Antigravity model picker showing MoonAGY custom models" width="320" /> |
+| Overview | Models | Settings |
+| :---: | :---: | :---: |
+| <img src="./docs/images/moonagy-overview.png" alt="MoonAGY Overview tab in Antigravity IDE" width="260" /> | <img src="./docs/images/moonagy-models.png" alt="MoonAGY Models tab in Antigravity IDE" width="260" /> | <img src="./docs/images/moonagy-settings.png" alt="MoonAGY Settings tab with Google Search AI Mode Browser Bridge" width="260" /> |
 
 ## Account Safety
 
@@ -69,20 +69,48 @@ Run `moonagy sync-antigravity --unlock-orchestrator` (or enable **Unlock Orchest
 ## Architecture
 
 ```mermaid
-flowchart TD
-    client["Antigravity App / IDE / CLI"] --> api
-    studio["MoonAGY Studio"] -->|Settings| api
-    subgraph gateway["MoonAGY Gateway - 127.0.0.1:24180"]
-        api["HTTP adapter"] --> plan["Application: request planning"]
-        plan --> core["Domain: routing and guardrails"]
-        plan -.->|Config port| vault[("Local vault")]
-        core --> wire["Protocol translation"]
+flowchart LR
+    subgraph clients["Clients"]
+        direction TB
+        agy["Antigravity App / IDE / CLI"]
+        ui["MoonAGY Extension & Studio"]
     end
-    wire --> cloud["Cloud APIs / ChatGPT"]
-    wire --> local["Local models"]
-    api -.->|Passthrough| native["Native models"]
-    classDef primary fill:#164e63,stroke:#0891b2,color:#ffffff
-    class plan,core primary
+
+    subgraph gateway["MoonAGY Gateway · 127.0.0.1:24180"]
+        direction TB
+        api["Inbound HTTP & Admin API"]
+        core["Router · Guardrails · Config Vault"]
+        bridge["Protocol & Text Tool Bridge"]
+        api --> core --> bridge
+    end
+
+    subgraph providers["Providers & Bridges"]
+        direction TB
+        cloud["Cloud APIs & ChatGPT Pool"]
+        local["Local LLMs · Ollama / LM Studio"]
+        searchai["Google Search AI Mode · Browser Bridge"]
+        native["Native Antigravity Models"]
+    end
+
+    agy -->|"Gemini wire"| api
+    ui -->|"Admin REST"| api
+
+    bridge -->|"HTTPS + SSRF guard"| cloud
+    bridge -->|"Local HTTP"| local
+    bridge -->|"Chrome CDP · 127.0.0.1:9222"| searchai
+    api -.->|"OAuth passthrough"| native
+
+    classDef client fill:#1e293b,stroke:#475569,color:#f8fafc
+    classDef core fill:#0f4c5c,stroke:#0891b2,color:#ffffff
+    classDef provider fill:#14532d,stroke:#22c55e,color:#f0fdf4
+    classDef search fill:#3b2f13,stroke:#eab308,color:#fefce8
+    classDef native fill:#334155,stroke:#94a3b8,color:#f1f5f9
+
+    class agy,ui client
+    class api,core,bridge core
+    class cloud,local provider
+    class searchai search
+    class native native
 ```
 
 ## Contributing
