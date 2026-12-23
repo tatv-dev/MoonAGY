@@ -7,6 +7,10 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { promisify } = require('util');
+const {
+  saveClaudeApiKey,
+  refreshClaudeModels,
+} = require('./claude_provider');
 
 const execFileAsync = promisify(execFile);
 
@@ -139,6 +143,11 @@ async function fetchMaskedProviders() {
       id: p.id || p.name || '',
       name: p.name || p.id || '',
       type: p.type || '',
+      api: p.api || '',
+      baseUrl: p.baseUrl || '',
+      auth: p.auth || '',
+      hasApiKey: Boolean(p.apiKey && String(p.apiKey).trim()),
+      maskedApiKey: p.apiKey ? String(p.apiKey) : '',
       enabled: p.enabled !== false,
       models: Array.isArray(p.models)
         ? p.models.map((m) => ({
@@ -283,6 +292,11 @@ async function relaunchAntigravity() {
     windowsHide: true,
   });
   child.unref();
+}
+
+async function ensureGatewayOnline() {
+  const ov = await fetchOverview(1200);
+  if (!ov.online) await startGateway();
 }
 
 async function restartGateway() {
@@ -644,6 +658,17 @@ class MoonAgyViewProvider {
             await this.pushState(text);
             break;
           }
+          case 'claudeSaveKey': {
+            const res = await saveClaudeApiKey(msg.apiKey, { httpJson, ensureGatewayOnline });
+            const verb = res.updated ? 'Updated' : 'Saved';
+            await this.pushState(`${verb} Claude API Key & synced ${res.totalModels} model(s).`);
+            break;
+          }
+          case 'claudeRefreshModels': {
+            const res = await refreshClaudeModels({ httpJson, ensureGatewayOnline });
+            await this.pushState(`Refreshed Claude models (+${res.addedModels} new, ${res.totalModels} total).`);
+            break;
+          }
           case 'detectLocal': {
             const r = await runExec(BIN_PATH, ['detect-local', '--add', '--sync', '--json'], 20000);
             if (!r.ok) throw new Error(r.stderr || r.error || 'Failed to detect local LLMs');
@@ -863,6 +888,28 @@ function getHtml() {
     </div>
 
     <div class="card">
+      <div class="title">
+        <span>Claude (Anthropic API Key)</span>
+        <span id="claudeBadge" class="badge">...</span>
+      </div>
+      <div id="claudeStatus" class="muted">Checking...</div>
+      <div class="field">
+        <label class="muted" for="claudeApiKeyInput">API Key (Anthropic Console &middot; pay-per-use)</label>
+        <div class="input-wrap">
+          <input id="claudeApiKeyInput" type="password" placeholder="sk-ant-..." autocomplete="off" />
+          <button type="button" id="btnToggleClaudeKey" class="icon-btn input-eye" title="Show API Key" aria-label="Show API Key">
+            <svg id="claudeEyeOpenIcon" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg id="claudeEyeOffIcon" class="hidden" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="btns">
+        <button type="button" id="btnSaveClaudeKey" class="btn primary">Add &amp; Sync</button>
+        <button type="button" id="btnRefreshClaudeModels" class="btn hidden">Refresh Models</button>
+      </div>
+    </div>
+
+    <div class="card">
       <div class="title"><span>Local LLM (Ollama / LM Studio)</span></div>
       <div class="btns">
         <button id="btnDetectLocal" class="btn">Detect Local LLM</button>
@@ -961,6 +1008,25 @@ document.getElementById('masterSwitch').addEventListener('change', (e) => {
 document.getElementById('btnRestart').addEventListener('click', () => send('gatewayRestart', {}, 'Restarting Gateway...'));
 document.getElementById('btnChatgptLogin').addEventListener('click', () => send('chatgptLogin', {}, 'Opening ChatGPT sign-in...'));
 document.getElementById('btnDetectLocal').addEventListener('click', () => send('detectLocal', {}, 'Scanning Local LLMs...'));
+document.getElementById('btnToggleClaudeKey').addEventListener('click', () => {
+  const input = document.getElementById('claudeApiKeyInput');
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  document.getElementById('claudeEyeOpenIcon').classList.toggle('hidden', show);
+  document.getElementById('claudeEyeOffIcon').classList.toggle('hidden', !show);
+  const btn = document.getElementById('btnToggleClaudeKey');
+  btn.title = show ? 'Hide API Key' : 'Show API Key';
+  btn.setAttribute('aria-label', btn.title);
+});
+document.getElementById('btnSaveClaudeKey').addEventListener('click', () => {
+  const input = document.getElementById('claudeApiKeyInput');
+  const apiKey = input.value;
+  input.value = '';
+  send('claudeSaveKey', { apiKey }, 'Verifying & syncing Claude API Key...');
+});
+document.getElementById('btnRefreshClaudeModels').addEventListener('click', () => {
+  send('claudeRefreshModels', {}, 'Refreshing Claude models...');
+});
 document.getElementById('btnToggleApiKey').addEventListener('click', () => {
   const input = document.getElementById('apiKeyInput');
   const show = input.type === 'password';
@@ -1115,6 +1181,19 @@ function render(state) {
   poolButton.setAttribute('aria-label', poolButton.title);
   document.getElementById('fillFirstIcon').classList.toggle('hidden', roundRobin);
   document.getElementById('roundRobinIcon').classList.toggle('hidden', !roundRobin);
+
+  const claude = providers.find((p) => (p.id || p.name) === 'anthropic');
+  const claudeModels = Array.isArray(claude?.models) ? claude.models : [];
+  const claudeEnabled = claudeModels.filter((m) => m.enabled !== false).length;
+  const claudeConfigured = Boolean(claude && (claude.hasApiKey || claude.maskedApiKey));
+  const claudeBadge = document.getElementById('claudeBadge');
+  claudeBadge.className = 'badge ' + (claudeConfigured ? 'ok' : 'warn');
+  claudeBadge.textContent = claudeConfigured ? 'CONNECTED' : 'NOT SET';
+  document.getElementById('claudeStatus').textContent = claudeConfigured
+    ? ('Connected (' + (claude.maskedApiKey || 'saved') + ') · ' + claudeEnabled + '/' + claudeModels.length + ' models enabled')
+    : 'Not configured. Enter an Anthropic Console API key to add Claude models.';
+  document.getElementById('btnSaveClaudeKey').textContent = claudeConfigured ? 'Update & Sync' : 'Add & Sync';
+  document.getElementById('btnRefreshClaudeModels').classList.toggle('hidden', !claudeConfigured);
 }
 
 window.addEventListener('message', (ev) => {

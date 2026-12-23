@@ -50,6 +50,13 @@ git clone https://github.com/tatv-dev/MoonAGY.git && cd MoonAGY/gateway
 
 ## Connect a provider
 
+### Using the MoonAGY IDE Extension (Windows)
+
+1. Open the **MoonAGY** sidebar panel inside Antigravity IDE (`Overview` tab).
+2. Under **Claude (Anthropic API Key)** (right below **ChatGPT Subscription**), paste an **Anthropic Console** API key (`sk-ant-...`) and click **Add & Sync** (or **Update & Sync** to rotate the key, and **Refresh Models** to fetch new Claude models).
+   - Uses the official `https://api.anthropic.com` (`anthropic-messages`) endpoint with pay-per-use Anthropic Console API billing (separate from Claude Pro/Max consumer subscriptions).
+3. Use the **Models** tab to enable/disable, test, or remove individual models.
+
 ### Using MoonAGY Studio
 
 1. Open the **MoonAGY Studio** panel inside Antigravity.
