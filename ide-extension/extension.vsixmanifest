@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Language="en-US" Id="moonagy-ide" Version="1.0.1" Publisher="moonagy"/>
+    <Identity Language="en-US" Id="moonagy-ide" Version="1.0.2" Publisher="moonagy"/>
     <DisplayName>MoonAGY</DisplayName>
     <Description xml:space="preserve">Control panel for MoonAGY local gateway inside Antigravity IDE</Description>
     <Tags>moonagy,moonagy,ai,gateway</Tags>
