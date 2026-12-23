@@ -1,23 +1,12 @@
-<p align="right">
-  <strong>English</strong> · <a href="README.vi.md">Tiếng Việt</a>
-</p>
 
 # moonagy
-
-[![CI](https://moonio.vn/moonagy/actions/workflows/ci.yml/badge.svg)](https://moonio.vn/moonagy/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/moonio.vn/moonagy?sort=semver)](https://moonio.vn/moonagy/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/moonio.vn/moonagy?style=social)](https://moonio.vn/moonagy/stargazers)
-
 A local gateway and Antigravity sidecar plugin by [moonio.vn](https://moonio.vn) that lets you run your own API keys, local LLMs (Ollama, LM Studio, vLLM, llama.cpp), and ChatGPT Subscription accounts (Free, Plus, or Pro) directly inside the official Google Antigravity App 2.0, IDE, and CLI.
 
 Your custom models show up next to native Gemini and Claude models in the model picker, in both Orchestrator and Executor settings, and inside `/swarm`. Nothing in the Antigravity binary is patched, and everything stays on `127.0.0.1:24180`.
 
-<p align="center">
-  <img src="docs/images/moonagy-studio-usage.jpg" alt="Antigravity model picker with GPT-6-Luna thinking efforts on the left and MoonAGY Studio Usage tab showing Minimax, Qwen, and two ChatGPT OAuth accounts with live quota bars on the right" width="840" />
-  <br />
-  <em>Model picker with MoonAGY thinking efforts (left) and MoonAGY Studio Usage tab with live per-account ChatGPT quotas (right).</em>
-</p>
+| MoonAGY Panel in Antigravity IDE | Model Picker with MoonAGY Models |
+| :---: | :---: |
+| <img src="./docs/images/moonagy-1panel.png" alt="MoonAGY panel in Antigravity IDE (account emails redacted)" width="360" /> | <img src="./docs/images/moonagy-model-picker.png" alt="Antigravity model picker showing MoonAGY custom models" width="320" /> |
 
 ## Account safety and Antigravity Terms
 
@@ -40,76 +29,33 @@ Section 6 of those terms covers Acceptable Use, Abuse, and Third-Party Wrappers.
 - Ships a 4-tab MoonAGY Studio sidecar (`Models`, `Usage`, `Connect`, `More`) styled from Antigravity's own host theme tokens (light and dark). Model switches in `Models` save and apply right away, and `Usage` shows per-provider requests, cache hit rate, latency, tokens, and live ChatGPT account quotas.
 - Auto-detects local Ollama, LM Studio, vLLM, and llama.cpp servers, tests real tool calling (`Test tools` or `moonagy test-tools --json`), and exposes read-only MCP telemetry (`moonagy_status`, `moonagy_stats`, `moonagy_routes`).
 
-## Screenshots
-
-### Per-provider usage and live ChatGPT account quotas (`Usage` tab)
-
-Click any provider (Minimax, Qwen, ChatGPT Subscription) to inspect requests, prompt cache hit rate, latency, tokens, and live per-account ChatGPT remaining quotas with reset countdowns.
-
-<p align="center">
-  <img src="docs/images/moonagy-studio-usage-gpt.png" alt="MoonAGY Studio Usage tab expanded on ChatGPT Subscription showing two connected ChatGPT accounts with 100% and 42% remaining quota bars and reset timers" width="560" />
-</p>
-
-### MoonAGY Studio (`Models` tab)
-
-Native Antigravity theme, instant on/off switches, search, quick probe, and provider grouping without extra status clutter.
-
-<p align="center">
-  <img src="docs/images/moonagy-studio-models.png" alt="MoonAGY Studio Models tab showing Minimax, Qwen, and ChatGPT Subscription models with instant switches, Test, and Configure buttons" width="680" />
-</p>
-
-### Custom models in both Orchestrator and Executor settings
-
-Pick any MoonAGY model (with thinking effort levels) for either the Orchestrator or Executor slot right alongside native Gemini and Claude models.
-
-<p align="center">
-  <img src="docs/images/orchestrator-executor.png" alt="Antigravity Orchestrator Settings with GPT-6-Luna High as Orchestrator and Qwen 4 Max High selected in Executor with thinking effort options" width="760" />
-</p>
-
-### Running custom models inside Antigravity Swarm
-
-Use MoonAGY models such as `moonagy/gpt-6-luna` inside `/swarm` alongside native Orchestrator workers.
-
-<p align="center">
-  <img src="docs/images/swarm-moonagy.png" alt="Antigravity Swarm panel showing moonagy/gpt-6-luna coordinator running with gemini-pro-orchestrator-neon workers" width="720" />
-</p>
-
 ## Install
 
-**Linux / macOS:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/moonio.vn/moonagy/main/get.sh | bash
-```
-
-**Windows (PowerShell):**
+**Windows (PowerShell, Go 1.26+ & Node.js):**
 
 ```powershell
-irm https://raw.githubusercontent.com/moonio.vn/moonagy/main/get.ps1 | iex
+git clone https://github.com/tatv-dev/MoonAGY.git
+cd MoonAGY
+powershell -ExecutionPolicy Bypass -File .\scripts\build-and-install.ps1
 ```
 
-The installer downloads the latest [release binary](https://moonio.vn/moonagy/releases/latest), verifies its SHA-256 checksum against `SHA256SUMS.txt` (aborting on mismatch unless `MOONAGY_SKIP_CHECKSUM=1` is set), registers the background user service (`systemd --user` on Linux, `LaunchAgent` on macOS, Startup launcher on Windows), installs the MoonAGY Studio plugin, and syncs Antigravity App 2.0, IDE, and CLI.
+This builds `moonagy.exe` into `%LOCALAPPDATA%\moonagy\bin`, registers the Windows Startup launcher, configures the required User environment variables (`CLOUD_CODE_URL`, `GOOGLE_GEMINI_BASE_URL`, `AICODE_ENDPOINT_URL`, `GEMINI_API_KEY`), syncs Antigravity, and installs the MoonAGY IDE extension.
 
-<details>
-<summary>Build from source (Go 1.26+)</summary>
-
-**Linux / macOS:**
+**Linux / macOS (Go 1.26+):**
 
 ```bash
-git clone https://moonio.vn/moonagy.git && cd moonagy
+git clone https://github.com/tatv-dev/MoonAGY.git && cd MoonAGY/gateway
 ./install.sh              # or: make setup
 ```
 
-**Windows (PowerShell):**
-
-```powershell
-git clone https://moonio.vn/moonagy.git; cd moonagy
-.\install.ps1
-```
-
-</details>
-
 ## Connect a provider
+
+### Using the MoonAGY IDE Extension (Windows)
+
+1. Open the **MoonAGY** sidebar panel inside Antigravity IDE (`Overview` tab).
+2. Under **Claude (Anthropic API Key)** (right below **ChatGPT Subscription**), paste an **Anthropic Console** API key (`sk-ant-...`) and click **Add & Sync** (or **Update & Sync** to rotate the key, and **Refresh Models** to fetch new Claude models).
+   - Uses the official `https://api.anthropic.com` (`anthropic-messages`) endpoint with pay-per-use Anthropic Console API billing (separate from Claude Pro/Max consumer subscriptions).
+3. Use the **Models** tab to enable/disable, test, or remove individual models.
 
 ### Using MoonAGY Studio
 
@@ -166,14 +112,14 @@ Some Antigravity account tiers do not include a native Orchestrator model entry.
 
 Enable it (pick one):
 
-- **MoonAGY Studio** → *Advanced* tab → toggle **Unlock Orchestrator mode (free tiers)** → *Save & Apply*, then restart Antigravity.
+- **MoonAGY Studio** â†’ *Advanced* tab â†’ toggle **Unlock Orchestrator mode (free tiers)** â†’ *Save & Apply*, then restart Antigravity.
 - **CLI**: `moonagy sync-antigravity --unlock-orchestrator` (use `--unlock-orchestrator=false` to disable; also available on `moonagy install`).
 - **Config**: set `antigravity.unlockOrchestrator: true` in `~/.config/moonagy/config.json`.
 
 When enabled:
 
 - An enabled `gemini-pro-orchestrator` entry backed by your first orchestrator-role MoonAGY model is added to the catalog, so the **Orchestrator** row appears in the model picker and *Orchestrator Settings* becomes visible.
-- MoonAGY models lead the `orchestrator-model-roles` lists, so **Orchestrator Model** and **Executor Model** silently default to your MoonAGY models — no manual pinning needed. You can still pin native or other MoonAGY models per slot in *Orchestrator Settings*.
+- MoonAGY models lead the `orchestrator-model-roles` lists, so **Orchestrator Model** and **Executor Model** silently default to your MoonAGY models â€” no manual pinning needed. You can still pin native or other MoonAGY models per slot in *Orchestrator Settings*.
 - Requests for the placeholder name route to your orchestrator-role MoonAGY model.
 
 When an eligible MoonAGY model is selected, inference is routed to its configured provider. `moonagy` does not read Google OAuth tokens, and MoonAGY inference does not consume Google model quota.
@@ -188,10 +134,8 @@ flowchart LR
     D --> E["Protocol Translator + ReplayCache\n(Anthropic / OpenAI Chat / Responses)"]
     E -->|"HTTPS + SSRF guard"| F["Your API Keys / Local LLMs / ChatGPT Pool"]
     C -.->|"Direct OAuth passthrough"| G["Native Google / Claude / GPT"]
-    B --> H["MoonAGY Studio (Models · Usage · Connect · More) + MCP"]
+    B --> H["MoonAGY Studio (Models Â· Usage Â· Connect Â· More) + MCP"]
 ```
-
-Technical details, security controls, and protocol invariants live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md).
 
 ## Contributing
 
@@ -203,12 +147,6 @@ Bug reports, provider presets, protocol fixes, and UI improvements are welcome:
 
 If you hit an issue with a specific provider or Antigravity version, open an issue with the output of `moonagy doctor --json` (it masks all API keys and tokens).
 
-## Contributors
-
-Thanks to [MinhBienK2](https://github.com/MinhBienK2) for contributing the opt-in Orchestrator/Executor support in [PR #1](https://moonio.vn/moonagy/pull/1).
-
-## Distribution, author, and license
+## Author
 
 - **Author & maintainer:** [moonio.vn](https://moonio.vn) (`https://moonio.vn/moonagy`)
-- **Distribution:** Prebuilt binaries for Linux, macOS, and Windows are published on [GitHub Releases](https://moonio.vn/moonagy/releases) with `SHA256SUMS.txt`. You are free to use, modify, package, and redistribute `moonagy` under the terms of the MIT License (please retain the original copyright notice and license file).
-- **License:** [MIT](LICENSE)

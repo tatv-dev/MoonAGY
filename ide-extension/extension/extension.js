@@ -1,4 +1,5 @@
 const vscode = require('vscode');
+const { listGeminiChatModels } = require('./gemini_provider');
 const { execFile, spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -676,10 +677,19 @@ class MoonAgyViewProvider {
             await this.pushState('Detected Local LLMs & restarted Gateway!');
             break;
           }
+          case 'connectGemini':
           case 'addProvider': {
-            const preset = String(msg.preset || '').trim();
-            const model = String(msg.model || '').trim();
-            const apiKey = String(msg.apiKey || '').trim();
+            const guided = msg.type === 'connectGemini' || msg.action === 'connectGemini';
+            const preset = guided ? 'gemini' : String(msg.preset || '').trim();
+            let model = String(msg.model || '').trim();
+            let apiKey = String(msg.apiKey || '').trim();
+            if (guided) {
+              apiKey = (await vscode.window.showInputBox({ title: 'Connect Gemini Chat', password: true, ignoreFocusOut: true, prompt: 'Google AI Studio API key (saved locally by MoonAGY). Gemini API quotas and billing apply.' }))?.trim();
+              if (!apiKey) { await this.pushState('Gemini setup cancelled.'); break; }
+              const models = await listGeminiChatModels(apiKey);
+              model = await vscode.window.showQuickPick(models, { title: 'Gemini Chat — Add & Sync', placeHolder: 'Select a model to save the key and restart Gateway. Check pricing in AI Studio.' });
+              if (!model) { await this.pushState('Gemini setup cancelled.'); break; }
+            }
             if (!preset || !model || !apiKey) throw new Error('Please fill in Preset, Model ID, and API Key');
             let balanceText = '';
             if (preset === 'deepseek' || preset === 'deepseek-v4') {
@@ -688,7 +698,7 @@ class MoonAgyViewProvider {
             }
             const r = await runExec(
               BIN_PATH,
-              ['add-provider', '--preset', preset, '--api-key-env', 'MOONAGY_TMP_KEY', '--model', model, '--sync', '--json'],
+              ['add-provider', '--preset', preset, ...(guided ? ['--id', 'gemini-chat', '--name', 'Gemini Chat', '--alias', 'chat-' + model] : []), '--api-key-env', 'MOONAGY_TMP_KEY', '--model', model, '--sync', '--json'],
               20000,
               { MOONAGY_TMP_KEY: apiKey },
             );
@@ -919,6 +929,10 @@ function getHtml() {
     <div class="card">
       <div class="title"><span>Add API Provider</span></div>
       <div class="field">
+        <button type="button" id="connectGemini" class="btn primary">Connect Gemini Chat</button>
+        <div class="muted">Google AI Studio API key required. API quotas and billing apply.</div>
+      </div>
+      <div class="field">
         <label class="muted">Preset</label>
         <select id="presetInput">
           <option value="openrouter">openrouter</option>
@@ -1037,6 +1051,7 @@ document.getElementById('btnToggleApiKey').addEventListener('click', () => {
   btn.title = show ? 'Hide API Key' : 'Show API Key';
   btn.setAttribute('aria-label', btn.title);
 });
+document.getElementById('connectGemini').addEventListener('click', () => send('connectGemini', {}, 'Connecting Gemini Chat...'));
 document.getElementById('btnAddProvider').addEventListener('click', () => {
   const preset = document.getElementById('presetInput').value;
   const model = document.getElementById('modelInput').value;

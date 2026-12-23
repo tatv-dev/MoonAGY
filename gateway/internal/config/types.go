@@ -88,9 +88,10 @@ type ThinkingConfig struct {
 }
 
 type ModelConfig struct {
-	ID            string         `json:"id"`    // Upstream model ID, e.g., "MiniMax-M3.1-Flash"
-	Alias         string         `json:"alias"` // Short alias exposed to Antigravity, e.g., "minimax-m3.1-flash"
-	Name          string         `json:"name"`  // Human-readable name
+	EmulatedTools []string       `json:"emulatedTools,omitempty"` // Opt-in allowlist for text-only Chat Completions.
+	ID            string         `json:"id"`                      // Upstream model ID, e.g., "MiniMax-M3.1-Flash"
+	Alias         string         `json:"alias"`                   // Short alias exposed to Antigravity, e.g., "minimax-m3.1-flash"
+	Name          string         `json:"name"`                    // Human-readable name
 	Enabled       bool           `json:"enabled"`
 	Inputs        []string       `json:"inputs"` // ["text"], ["text","image","video"]
 	Reasoning     bool           `json:"reasoning"`
@@ -149,17 +150,17 @@ type GuardrailConfig struct {
 }
 
 type AntigravityConfig struct {
-	SettingsPath      string   `json:"settingsPath"`              // Default: ~/.gemini/antigravity-cli/settings.json
-	IDESettingsPath   string   `json:"ideSettingsPath,omitempty"` // Antigravity IDE user settings.json (auto-detected when empty)
-	ExposeTierAliases bool     `json:"exposeTierAliases"`         // Also register moonagy-fast / moonagy-pro smart aliases
-	ModelPrefix       string   `json:"modelPrefix"`               // Prefix in Antigravity model picker, e.g., "moonagy/"
+	SettingsPath      string `json:"settingsPath"`              // Default: ~/.gemini/antigravity-cli/settings.json
+	IDESettingsPath   string `json:"ideSettingsPath,omitempty"` // Antigravity IDE user settings.json (auto-detected when empty)
+	ExposeTierAliases bool   `json:"exposeTierAliases"`         // Also register moonagy-fast / moonagy-pro smart aliases
+	ModelPrefix       string `json:"modelPrefix"`               // Prefix in Antigravity model picker, e.g., "moonagy/"
 	// UnlockOrchestrator injects Antigravity's tier-gated "Orchestrator" mode
 	// selector (gemini-pro-orchestrator) into the model catalog so accounts
 	// whose catalog lacks it (e.g., free tiers) can use Orchestrator/Executor
 	// with MoonAGY models. Opt-in; off by default. When on, MoonAGY models also lead
 	// the orchestrator/executor role lists so they become the silent defaults.
-	UnlockOrchestrator bool    `json:"unlockOrchestrator"`
-	SyncedModels      []string `json:"syncedModels,omitempty"`
+	UnlockOrchestrator bool     `json:"unlockOrchestrator"`
+	SyncedModels       []string `json:"syncedModels,omitempty"`
 }
 
 func DefaultConfig() Config {

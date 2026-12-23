@@ -487,6 +487,7 @@ func (s *Server) executeOpenAITarget(
 	if err != nil {
 		return http.StatusBadRequest, 0, protocol.UsageSnapshot{}, err
 	}
+	bridge := protocol.PrepareTextTools(oReq, gReq, target.Model.EmulatedTools)
 	payload, err := json.Marshal(oReq)
 	if err != nil {
 		return http.StatusInternalServerError, 0, protocol.UsageSnapshot{}, err
@@ -504,7 +505,7 @@ func (s *Server) executeOpenAITarget(
 			return http.StatusBadRequest, 0, protocol.UsageSnapshot{}, err
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
-		if isStream {
+		if oReq.Stream {
 			httpReq.Header.Set("Accept", "text/event-stream")
 		}
 		// OpenAI-compatible endpoints default to Bearer when AuthType is unset,
@@ -546,7 +547,7 @@ func (s *Server) executeOpenAITarget(
 		return resp.StatusCode, 0, protocol.UsageSnapshot{}, fmt.Errorf("upstream %s HTTP %d: %s", target.Provider.ID, resp.StatusCode, msg)
 	}
 
-	if !isStream {
+	if !oReq.Stream {
 		ttft := time.Since(reqStart).Milliseconds()
 		var oResp protocol.OpenAIResponse
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&oResp); err != nil {
@@ -555,7 +556,15 @@ func (s *Server) executeOpenAITarget(
 		if err := protocol.ValidateOpenAIUnary(&oResp); err != nil {
 			return http.StatusBadGateway, ttft, protocol.UsageSnapshot{}, err
 		}
+		if err := bridge.Decode(&oResp); err != nil {
+			return http.StatusBadGateway, ttft, protocol.UsageSnapshot{}, err
+		}
 		gResp, usage := protocol.OpenAIUnaryToGemini(&oResp, target.Ref)
+		if isStream {
+			return s.writeGeminiStreamResponse(w, reqStart, wantSSE, target, func(emit func(*protocol.GeminiResponse) error) (protocol.UsageSnapshot, error) {
+				return usage, emit(gResp)
+			})
+		}
 		w.Header().Set("X-MoonAGY-Provider", target.Provider.ID)
 		w.Header().Set("X-MoonAGY-Model", target.Model.ID)
 		w.Header().Set("X-MoonAGY-Route", target.Reason)
