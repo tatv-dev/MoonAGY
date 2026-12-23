@@ -14,6 +14,7 @@ import (
 
 	"moonagy/internal/adapters/outbound/antigravity"
 	"moonagy/internal/adapters/outbound/auth"
+	"moonagy/internal/adapters/outbound/searchai"
 	"moonagy/internal/adapters/protocol"
 	"moonagy/internal/domain/config"
 )
@@ -534,6 +535,39 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	if modelID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "add or select at least one model ID before probing"})
+		return
+	}
+
+	if isSearchAIProvider(prov) {
+		sCtx, sCancel := context.WithTimeout(r.Context(), 35*time.Second)
+		defer sCancel()
+		start := time.Now()
+		oResp, serr := s.searchAI.Complete(sCtx, prov.BaseURL, modelID, []protocol.OpenAIMessage{{
+			Role:    "user",
+			Content: "Reply with exactly: OK",
+		}})
+		latencyMs := time.Since(start).Milliseconds()
+		if serr != nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":         false,
+				"providerId": prov.ID,
+				"modelId":    modelID,
+				"latencyMs":  latencyMs,
+				"error":      serr.Error(),
+			})
+			return
+		}
+		reply := ""
+		if len(oResp.Choices) > 0 && oResp.Choices[0].Message != nil {
+			reply = oResp.Choices[0].Message.Content
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"providerId": prov.ID,
+			"modelId":    modelID,
+			"latencyMs":  latencyMs,
+			"reply":      reply,
+		})
 		return
 	}
 
@@ -1263,4 +1297,36 @@ func (s *Server) handleResetMetrics(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleResetBreaker(w http.ResponseWriter, _ *http.Request) {
 	s.guard.ResetAll()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleSearchAILaunchChrome(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		CDPURL   string `json:"cdpUrl"`
+		Headless bool   `json:"headless"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&body)
+	}
+	cdpURL := strings.TrimSpace(body.CDPURL)
+	if cdpURL == "" {
+		for _, p := range s.store.Get().Providers {
+			if isSearchAIProvider(p) && strings.TrimSpace(p.BaseURL) != "" {
+				cdpURL = p.BaseURL
+				break
+			}
+		}
+	}
+	if cdpURL == "" {
+		cdpURL = "http://127.0.0.1:9222"
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	res, err := searchai.LaunchDedicatedChrome(ctx, cdpURL, body.Headless)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

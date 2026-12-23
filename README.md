@@ -44,8 +44,10 @@ moonagy chatgpt login && moonagy chatgpt models --add --sync
 ## Google Search AI Mode (Browser Bridge)
 
 1. In the **MoonAGY** sidebar -> **Overview** -> **Google Search AI Mode** -> click **Add Model to Picker**.
-2. Open **Settings** -> **Google Search AI Mode · Browser Bridge** to set the loopback CDP URL (default `http://127.0.0.1:9222`), background tab mode, and read-only emulated tools (`read_file`, `list_directory`).
-3. In Chrome, open `chrome://inspect/#remote-debugging`, enable **Allow remote debugging for this browser instance**, and click **Check Chrome**.
+2. Open **Settings** -> **Google Search AI Mode · Browser Bridge** to set the loopback CDP URL (default `http://127.0.0.1:9222`; use `9333` if your main Chrome already uses `9222`), background tab mode, and read-only emulated tools (`read_file`, `list_directory`).
+3. Choose either browser mode:
+   - **Dedicated Profile (no Allow prompt, supports headless):** Click **Launch Chrome (Login)** to sign in to Google once in MoonAGY's isolated Chrome profile, then click **Run Headless** anytime for silent background execution.
+   - **Existing Chrome (persistent CDP session):** Enable **Allow remote debugging for this browser instance** at `chrome://inspect/#remote-debugging` and click **Check Chrome** (MoonAGY reuses one WebSocket session so Chrome only asks once per session).
 
 > **Security:** Only enable Chrome Remote Debugging while testing and turn it off afterward. Browser Bridge does not bypass anti-bot or CAPTCHA checks.
 
@@ -111,6 +113,10 @@ flowchart LR
     class cloud,local provider
     class searchai search
     class native native
+
+    style clients fill:none,stroke:#475569,stroke-width:1.5px
+    style gateway fill:none,stroke:#0891b2,stroke-width:1.5px
+    style providers fill:none,stroke:#475569,stroke-width:1.5px
 ```
 
 ## Contributing

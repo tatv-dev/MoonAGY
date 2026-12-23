@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const {
   SEARCH_AI_PROVIDER_ID,
@@ -116,4 +117,41 @@ test('rendered webview HTML script compiles with zero syntax errors and valid el
   const ids = [...new Set([...match[1].matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]))];
   const missing = ids.filter((id) => !body.includes(`id="${id}"`) && id !== 'btnRelaunchIde');
   assert.deepEqual(missing, []);
+});
+
+test('checkChromeRemoteDebugging accepts HTTP 404 when DevToolsActivePort matches port', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moonagy-cdp-'));
+  const activeFile = path.join(dir, 'DevToolsActivePort');
+  try {
+    fs.writeFileSync(activeFile, '9222\n/devtools/browser/14343cd1-test\n', 'utf8');
+    const okRes = await checkChromeRemoteDebugging(
+      'http://127.0.0.1:9222',
+      async () => ({ ok: false, status: 404 }),
+      { activePortPath: activeFile },
+    );
+    assert.deepEqual(okRes, {
+      ok: true,
+      browser: 'Chrome (DevTools for Agents)',
+      protocolVersion: 'WebSocket',
+      wsPath: '/devtools/browser/14343cd1-test',
+    });
+
+    const mismatchRes = await checkChromeRemoteDebugging(
+      'http://127.0.0.1:9333',
+      async () => ({ ok: false, status: 404 }),
+      { activePortPath: activeFile },
+    );
+    assert.equal(mismatchRes.ok, false);
+    assert.match(mismatchRes.error, /DevToolsActivePort/);
+
+    const missingRes = await checkChromeRemoteDebugging(
+      'http://127.0.0.1:9222',
+      async () => ({ ok: false, status: 404 }),
+      { activePortPath: path.join(dir, 'missing-file') },
+    );
+    assert.equal(missingRes.ok, false);
+    assert.match(missingRes.error, /DevToolsActivePort/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

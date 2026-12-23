@@ -14,6 +14,7 @@ import (
 
 	"moonagy/internal/adapters/outbound/antigravity"
 	"moonagy/internal/adapters/outbound/auth"
+	"moonagy/internal/adapters/outbound/searchai"
 	"moonagy/internal/adapters/outbound/telemetry"
 	"moonagy/internal/domain/config"
 	"moonagy/internal/domain/router"
@@ -25,6 +26,7 @@ type Server struct {
 	telemetry   *telemetry.Store
 	cloudCode   *cloudCodeClient
 	siwc        *auth.SIWCManager
+	searchAI    *searchai.Client
 	httpClient  *http.Client
 	startedAt   time.Time
 	mux         *http.ServeMux
@@ -44,6 +46,7 @@ func New(store ports.ConfigStore, tel *telemetry.Store) *Server {
 		guard:     router.NewGuard(cfg.Guardrails),
 		telemetry: tel,
 		cloudCode: newCloudCodeClient(),
+		searchAI:  searchai.NewClient(),
 		startedAt: time.Now().UTC(),
 		mux:       http.NewServeMux(),
 		applySync: antigravity.ApplySync,
@@ -148,6 +151,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/providers/models", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleDiscoverModels)))
 	s.mux.HandleFunc("/api/v1/providers/refresh", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleRefreshModels)))
 	s.mux.HandleFunc("/api/v1/providers/detect-local", s.protectAdminAPI(requireMethod(http.MethodGet, s.handleDetectLocal)))
+	s.mux.HandleFunc("/api/v1/search-ai/launch-chrome", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleSearchAILaunchChrome)))
 	s.mux.HandleFunc("/api/v1/chatgpt/accounts", s.protectAdminAPI(requireMethod(http.MethodGet, s.handleChatGPTAccounts)))
 	s.mux.HandleFunc("/api/v1/chatgpt/signin", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTSignIn)))
 	s.mux.HandleFunc("/api/v1/chatgpt/import-codex", s.protectAdminAPI(requireMethod(http.MethodPost, s.handleChatGPTImportCodex)))

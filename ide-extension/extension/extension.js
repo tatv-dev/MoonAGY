@@ -746,6 +746,24 @@ class MoonAgyViewProvider {
             }
             break;
           }
+          case 'searchAiLaunchChrome': {
+            const norm = normalizeSearchAiSettings({
+              cdpUrl: msg.cdpUrl || (this.context && this.context.globalState.get('moonagy.searchAiSettings', DEFAULT_SEARCH_AI_SETTINGS).cdpUrl),
+            });
+            await ensureGatewayOnline();
+            const res = await httpJson('/api/v1/search-ai/launch-chrome', 'POST', {
+              cdpUrl: norm.cdpUrl,
+              headless: Boolean(msg.headless),
+            }, 12000);
+            if (!res.ok || res.data?.ok === false) {
+              throw new Error(res.data?.error || `Launch Chrome failed (HTTP ${res.status})`);
+            }
+            const status = await checkChromeRemoteDebugging(norm.cdpUrl);
+            this.lastChromeStatus = { ...status, cdpUrl: norm.cdpUrl };
+            const modeText = msg.headless ? 'Headless Chrome' : 'Dedicated Chrome';
+            await this.pushState(res.data?.alreadyRunning ? `${modeText} already running on port ${res.data.port}.` : `${modeText} started on port ${res.data.port}!`);
+            break;
+          }
           case 'connectGemini':
           case 'addProvider': {
             const guided = msg.type === 'connectGemini' || msg.action === 'connectGemini';
@@ -1110,11 +1128,13 @@ function getHtml() {
         <button type="button" id="btnSearchAiCheck" class="btn">Check Chrome</button>
         <button type="button" id="btnSearchAiSync" class="btn">Add / Sync Model</button>
       </div>
+      <div class="btns two-col">
+        <button type="button" id="btnSearchAiLaunchVisible" class="btn">Launch Chrome (Login)</button>
+        <button type="button" id="btnSearchAiLaunchHeadless" class="btn">Run Headless</button>
+      </div>
       <div class="steps-box">
-        <div><strong>Chrome setup:</strong></div>
-        <div>1. Open <span class="mono">chrome://inspect/#remote-debugging</span> in Chrome</div>
-        <div>2. Enable <strong>Allow remote debugging for this browser instance</strong></div>
-        <div>3. Click <strong>Check Chrome</strong> above</div>
+        <div><strong>Dedicated Profile (no Allow prompt):</strong> Click <strong>Launch Chrome (Login)</strong>, sign in to Google once, then use <strong>Run Headless</strong> anytime (use port <span class="mono">9333</span> if main Chrome uses <span class="mono">9222</span>).</div>
+        <div><strong>Existing Chrome (Allow once/session):</strong> Enable <span class="mono">chrome://inspect/#remote-debugging</span> and click <strong>Check Chrome</strong>.</div>
       </div>
     </div>
 
@@ -1238,6 +1258,18 @@ document.getElementById('btnSearchAiCheck').addEventListener('click', () => {
   send('searchAiCheckChrome', {
     cdpUrl: document.getElementById('searchAiCdpUrl').value,
   }, 'Checking Chrome Remote Debugging...');
+});
+document.getElementById('btnSearchAiLaunchVisible').addEventListener('click', () => {
+  send('searchAiLaunchChrome', {
+    cdpUrl: document.getElementById('searchAiCdpUrl').value,
+    headless: false,
+  }, 'Launching dedicated Chrome...');
+});
+document.getElementById('btnSearchAiLaunchHeadless').addEventListener('click', () => {
+  send('searchAiLaunchChrome', {
+    cdpUrl: document.getElementById('searchAiCdpUrl').value,
+    headless: true,
+  }, 'Starting headless Chrome...');
 });
 document.getElementById('modelsFilter').addEventListener('input', () => {
   if (lastState) renderModels(lastState);

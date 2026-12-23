@@ -483,6 +483,28 @@ func (s *Server) executeOpenAITarget(
 		return http.StatusBadRequest, 0, protocol.UsageSnapshot{}, err
 	}
 	bridge := protocol.PrepareTextTools(oReq, gReq, target.Model.EmulatedTools)
+	if isSearchAIProvider(target.Provider) {
+		reqStart := time.Now()
+		oResp, err := s.searchAI.Complete(ctx, target.Provider.BaseURL, target.Model.ID, oReq.Messages)
+		ttft := time.Since(reqStart).Milliseconds()
+		if err != nil {
+			return http.StatusBadGateway, ttft, protocol.UsageSnapshot{}, err
+		}
+		if err := bridge.Decode(oResp); err != nil {
+			return http.StatusBadGateway, ttft, protocol.UsageSnapshot{}, err
+		}
+		gResp, usage := protocol.OpenAIUnaryToGemini(oResp, target.Ref)
+		if isStream {
+			return s.writeGeminiStreamResponse(w, reqStart, wantSSE, target, func(emit func(*protocol.GeminiResponse) error) (protocol.UsageSnapshot, error) {
+				return usage, emit(gResp)
+			})
+		}
+		w.Header().Set("X-MoonAGY-Provider", target.Provider.ID)
+		w.Header().Set("X-MoonAGY-Model", target.Model.ID)
+		w.Header().Set("X-MoonAGY-Route", target.Reason)
+		writeJSON(w, http.StatusOK, gResp)
+		return http.StatusOK, ttft, usage, nil
+	}
 	payload, err := json.Marshal(oReq)
 	if err != nil {
 		return http.StatusInternalServerError, 0, protocol.UsageSnapshot{}, err
@@ -570,6 +592,10 @@ func (s *Server) executeOpenAITarget(
 	return s.writeGeminiStreamResponse(w, reqStart, wantSSE, target, func(emit func(*protocol.GeminiResponse) error) (protocol.UsageSnapshot, error) {
 		return protocol.StreamOpenAIToGemini(resp.Body, target.Ref, emit)
 	})
+}
+
+func isSearchAIProvider(p config.ProviderConfig) bool {
+	return p.ID == "google-search-ai"
 }
 
 func buildOpenAIResponsesURL(baseURL string) string {

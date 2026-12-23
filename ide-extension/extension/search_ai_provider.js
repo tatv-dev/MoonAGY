@@ -1,5 +1,9 @@
 'use strict';
 
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
 const SEARCH_AI_PROVIDER_ID = 'google-search-ai';
 const SEARCH_AI_PROVIDER_NAME = 'Google Search AI Mode';
 const SEARCH_AI_MODEL_ID = 'google-search-ai-mode';
@@ -152,19 +156,56 @@ async function removeSearchAiProvider({ httpJson, ensureGatewayOnline }) {
   return { removed: true };
 }
 
-async function checkChromeRemoteDebugging(cdpUrl, fetchFn = globalThis.fetch) {
+function defaultDevToolsActivePortPath() {
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(localAppData, 'Google', 'Chrome', 'User Data', 'DevToolsActivePort');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'DevToolsActivePort');
+  }
+  return path.join(os.homedir(), '.config', 'google-chrome', 'DevToolsActivePort');
+}
+
+function readDevToolsActivePort(activePortPath = defaultDevToolsActivePortPath()) {
+  try {
+    const raw = fs.readFileSync(activePortPath, 'utf8');
+    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length >= 2 && /^\d+$/.test(lines[0]) && lines[1].startsWith('/devtools/browser/')) {
+      return { port: lines[0], wsPath: lines[1] };
+    }
+  } catch {
+    // Missing or unreadable DevToolsActivePort file.
+  }
+  return null;
+}
+
+async function checkChromeRemoteDebugging(cdpUrl, fetchFn = globalThis.fetch, opts = {}) {
   let norm;
   try {
     norm = normalizeSearchAiSettings({ cdpUrl });
   } catch (err) {
     return { ok: false, error: err && err.message ? err.message : String(err) };
   }
+  const targetPort = new URL(norm.cdpUrl).port;
 
   try {
     const res = await fetchFn(`${norm.cdpUrl}/json/version`, {
       redirect: 'error',
       signal: AbortSignal.timeout(2500),
     });
+    if (res && res.status === 404) {
+      const active = readDevToolsActivePort(opts.activePortPath);
+      if (active && active.port === targetPort) {
+        return {
+          ok: true,
+          browser: 'Chrome (DevTools for Agents)',
+          protocolVersion: 'WebSocket',
+          wsPath: active.wsPath,
+        };
+      }
+      return { ok: false, error: 'Chrome DevTools HTTP 404 (DevToolsActivePort missing or port mismatch)' };
+    }
     if (!res || !res.ok) {
       return { ok: false, error: `Chrome DevTools HTTP ${res ? res.status : 'error'}` };
     }
