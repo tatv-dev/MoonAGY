@@ -11,11 +11,9 @@ test: sync-plugin
 setup:
 	bash ./install.sh
 
-# Keep the embedded plugin copy (used by release binaries) in sync with plugin/.
+# Compatibility target: Go embeds plugin assets directly.
 sync-plugin:
-	rm -rf internal/plugin/dist
-	mkdir -p internal/plugin/dist
-	cp -r plugin/. internal/plugin/dist/
+	go test ./plugin
 
 build: sync-plugin
 	go build -trimpath -ldflags="-s -w" -o $(BINARY) ./cmd/moonagy

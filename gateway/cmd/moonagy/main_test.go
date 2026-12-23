@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"moonagy/internal/adapters/outbound/vault"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +15,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"moonagy/internal/config"
+	"moonagy/internal/domain/config"
 )
 
 func TestGatewayConfigHTTPErrorTruncatesOnRuneBoundary(t *testing.T) {
@@ -83,7 +84,7 @@ func TestSyncAntigravityUpdatesRunningGateway(t *testing.T) {
 	if stderr != "" {
 		t.Fatalf("unexpected stderr on successful live update: %q", stderr)
 	}
-	store, err := config.NewStore(cfgPath)
+	store, err := vault.NewStore(cfgPath)
 	if err != nil {
 		t.Fatalf("reload local config: %v", err)
 	}
@@ -166,7 +167,7 @@ func TestSyncAntigravityRemoveDoesNotPersistUnlockFlag(t *testing.T) {
 	dir := t.TempDir()
 	isolateSyncCommandEnvironment(t, dir)
 	cfgPath := filepath.Join(dir, "config.json")
-	store, err := config.NewStore(cfgPath)
+	store, err := vault.NewStore(cfgPath)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -184,7 +185,7 @@ func TestSyncAntigravityRemoveDoesNotPersistUnlockFlag(t *testing.T) {
 		t.Fatalf("expected explicit warning that --unlock-orchestrator is ignored with --remove, got %q", stderr)
 	}
 
-	loaded, err := config.NewStore(cfgPath)
+	loaded, err := vault.NewStore(cfgPath)
 	if err != nil {
 		t.Fatalf("reload config: %v", err)
 	}
@@ -211,7 +212,7 @@ func configForSyncCommand(t *testing.T, endpoint string) (string, config.Config)
 	cfg.Antigravity.SettingsPath = filepath.Join(dir, "antigravity-settings.json")
 	cfg.Antigravity.IDESettingsPath = filepath.Join(dir, "ide-settings.json")
 	cfgPath := filepath.Join(dir, "config.json")
-	store, err := config.NewStore(cfgPath)
+	store, err := vault.NewStore(cfgPath)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}

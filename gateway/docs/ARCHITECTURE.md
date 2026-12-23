@@ -1,19 +1,26 @@
 # Architecture & Security Design
 
+## Hexagonal boundaries
+
+- **Domain** (internal/domain): configuration rules, routing signals, plans and guardrails. No adapter imports.
+- **Application** (internal/application): PlanRequest reads one snapshot through ports.ConfigReader and applies picker effort. The vault implements ports.ConfigStore.
+- **Adapters** (internal/adapters): inbound HTTP server, wire protocol translation, outbound vault, auth, telemetry and Antigravity integration. Provider HTTP calls still live in the server adapter.
+- **Composition** (cmd/moonagy): CLI and gateway wiring. Studio assets are embedded directly from plugin/; no generated mirror.
+
 ## 1. Request Pipeline
 
 ### A. Gemini Wire Proxy (`/v1beta/*`, `/v1/*`, `/models/*`)
 
-1. **Ingress (`internal/server/proxy.go`)**: reads bounded request bodies (up to 32 MB for multimodal payloads). `:countTokens` is estimated locally without hitting upstream providers.
-2. **Guardrails (`internal/router/breaker.go`)**:
+1. **Ingress (`internal/adapters/inbound/server/proxy.go`)**: reads bounded request bodies (up to 32 MB for multimodal payloads). `:countTokens` is estimated locally without hitting upstream providers.
+2. **Guardrails (`internal/domain/router/breaker.go`)**:
    - Enforces a sliding 60-second rate limit (`MaxRequestsPerMinute`) and concurrency cap (`MaxConcurrent`).
-3. **Smart Router (`internal/router/router.go`)**:
+3. **Smart Router (`internal/domain/router/router.go`)**:
    - **Background Guard**: detects non-interactive utility requests (no tools/media, small prompt size, e.g., title generation or `/compact` summaries) and routes them to `BackgroundModel` at `minimal` effort.
    - **Direct Lookup**: resolves `provider/model`, `alias`, or `id` (including optional `@effort` suffix).
    - **Tier Routing**: maps explicit tier aliases (`flash`, `flash_lite`, `pro`, `moonagy-fast`, `moonagy-pro`) and `gemini-*` prefixes.
    - **Multimodal Reroute**: automatically upgrades text-only targets to `MultimodalModel` when images or video parts are present.
    - **Fallback & Half-Open Breaker**: orders fallback targets preferring closed breakers or a single half-open probe slot.
-4. **Protocol Translation (`internal/protocol/`)**:
+4. **Protocol Translation (`internal/adapters/protocol/`)**:
    - **Anthropic Messages** (`translate_req.go`, `translate_resp.go`, `sanitize.go`):
      - Normalizes JSON Schema from either `parameters` or `parametersJsonSchema` (including Gemini string-encoded integer keywords such as `minItems`/`maxLength`), strips `$schema`, and enforces top-level `type: "object"`.
      - Merges adjacent same-role turns, routes `FunctionResponse` to `role: "user"`, orders `thinking` blocks before `tool_use`, clamps `temperature` to `[0, 1]`, and ensures `budget_tokens < max_tokens`.
@@ -21,11 +28,11 @@
      - Places sliding `ephemeral` cache breakpoints within Anthropic's 4-breakpoint limit.
    - **OpenAI Chat Completions** (`openai.go`):
      - Translates unary and streaming `/v1/chat/completions`, `reasoning_effort`, enforces tool-call/result pairing (`sanitizeOpenAIMessages`), preserves explicit notices for non-image media/files, reads both `prompt_tokens_details.cached_tokens` and DeepSeek `prompt_cache_hit_tokens`, and emits streamed tool calls sorted by index.
-   - **OpenAI Responses API & ChatGPT Subscription OAuth** (`responses.go`, `replay_cache.go`, `internal/auth/siwc.go`):
+   - **OpenAI Responses API & ChatGPT Subscription OAuth** (`responses.go`, `replay_cache.go`, `internal/adapters/outbound/auth/siwc.go`):
      - Translates unary and streaming `/v1/responses` with `instructions`, `input` items, `reasoning.effort`, `prompt_cache_key`, and encrypted reasoning replay stored server-side in `ReplayCache` (emitting only `PlaceholderThoughtSignature` on the Gemini wire — see Section 4 below).
      - For `chatgpt-oauth` (`auth.openai.com` PKCE + OIDC/JWKS verification), routes system prompts into a leading `developer` message, omits unsupported `max_output_tokens`, and refreshes tokens automatically with `0600` persistence.
 
-### B. CloudCode & AICode Interception (`internal/server/cloudcode.go`)
+### B. CloudCode & AICode Interception (`internal/adapters/inbound/server/cloudcode.go`)
 
 - Only three metadata endpoints are augmented so Antigravity displays MoonAGY models alongside native models without binary patching:
   - `POST /v1internal:fetchAvailableModels` → `InjectMoonAGYModelsIntoCatalog` (sets `recommended: true` and pads catalog `maxTokens` with Antigravity's 40K host output reserve)
@@ -33,7 +40,7 @@
   - `GET /v1alpha:fetchConfig` (AICode Mendel) → `InjectOrchestratorRolesIntoAICodeConfig`
 - All other CloudCode/AICode traffic—including every prompt sent to native Google/Claude/GPT models—is forwarded via `handleUpstreamPassthrough` with the session's own OAuth headers. On `POST` `:generateContent`, `:streamGenerateContent`, and `:countTokens`, `sanitizeCloudCodeRequestBody` strips only legacy MoonAGY-synthetic `thoughtSignature` markers (fail-open; genuine native Google signatures and untouched bodies pass through byte-for-byte).
 
-### B2. Three Integration Surfaces (`internal/antigravity/`)
+### B2. Three Integration Surfaces (`internal/adapters/outbound/antigravity/`)
 
 Antigravity ships as three separate products; `ApplySync` enables all detected ones, and `RemoveSync` reverses only what moonagy owns:
 
@@ -70,29 +77,29 @@ The bundled Antigravity plugin gives you an all-in-one **MoonAGY Studio** contro
 
 | Layer | Control | Implementation |
 |---|---|---|
-| Network Bind | Loopback-only (`127.0.0.1`, `localhost`, `::1`); `0.0.0.0` rejected on both `Save()` and `Load()` | `internal/config/validate.go`, `store.go` |
-| Admin API (`/api/v1/*`) | Loopback `Host` validation (DNS rebinding defense), `Sec-Fetch-Site: cross-site` block, `Origin` allowlist, JSON `Content-Type` check on mutations, `POST` required on state-changing routes | `internal/server/api.go`, `server.go` |
-| Outbound SSRF | Remote URLs require `https://`; cloud metadata / link-local hosts blocked; `CheckRedirect` re-validates every hop, blocks pivots to loopback/private IPs, and strips credentials cross-host | `internal/config/validate.go`, `server.go` |
-| Secret Hygiene | `SecretString` masks API keys; `ProviderConfig.MarshalJSON` masks all `CustomHeaders`; `0600` vault in `0700` dir with atomic writes and symlink rejection | `internal/config/secret.go`, `types.go`, `store.go` |
-| Telemetry Privacy | Prompts are never persisted; `sanitizeTelemetryError` redacts/strips upstream HTTP 4xx/5xx body echoes before saving `metrics.json` | `internal/server/proxy.go`, `internal/telemetry/store.go` |
+| Network Bind | Loopback-only (`127.0.0.1`, `localhost`, `::1`); `0.0.0.0` rejected on both `Save()` and `Load()` | `internal/domain/config/validate.go`, `internal/adapters/outbound/vault/store.go` |
+| Admin API (`/api/v1/*`) | Loopback `Host` validation (DNS rebinding defense), `Sec-Fetch-Site: cross-site` block, `Origin` allowlist, JSON `Content-Type` check on mutations, `POST` required on state-changing routes | `internal/adapters/inbound/server/api.go`, `server.go` |
+| Outbound SSRF | Remote URLs require `https://`; cloud metadata / link-local hosts blocked; `CheckRedirect` re-validates every hop, blocks pivots to loopback/private IPs, and strips credentials cross-host | `internal/domain/config/validate.go`, `server.go` |
+| Secret Hygiene | `SecretString` masks API keys; `ProviderConfig.MarshalJSON` masks all `CustomHeaders`; `0600` vault in `0700` dir with atomic writes and symlink rejection | `internal/domain/config/secret.go`, `types.go`, `internal/adapters/outbound/vault/store.go` |
+| Telemetry Privacy | Prompts are never persisted; `sanitizeTelemetryError` redacts/strips upstream HTTP 4xx/5xx body echoes before saving `metrics.json` | `internal/adapters/inbound/server/proxy.go`, `internal/adapters/outbound/telemetry/store.go` |
 
 ---
 
 ## 4. Lessons Learned & Protocol Invariants
 
-Hard-won invariants from production debugging in Antigravity Orchestrator/Executor and mixed native + MoonAGY sessions. Do not regress these when touching `internal/protocol/` or `internal/server/`:
+Hard-won invariants from production debugging in Antigravity Orchestrator/Executor and mixed native + MoonAGY sessions. Do not regress these when touching `internal/adapters/protocol/` or `internal/adapters/inbound/server/`:
 
 ### 1. Never emit MoonAGY-synthetic `thoughtSignature` blobs on the Gemini wire
 - **Incident:** Embedding provider replay data (`agy-openai-reasoning-v1:`, `agy-anthropic-sig-v1:`, `agy-raw-sig-v1:`) inside Gemini `Part.thoughtSignature` worked while staying on the same MoonAGY model, but poisoned the conversation transcript as soon as Antigravity switched back to a native Gemini model (e.g., Plan → Execution → Plan review in **Orchestrator (Neon) + GPT-6-Luna Executor** mode, or manual model switch). Google (`generativelanguage.googleapis.com` / Cloud Code) rejects any foreign opaque signature with `HTTP 400 INVALID_THOUGHT_SIGNATURE ("Corrupted thought signature.")`.
 - **Invariant:**
   - Every `thoughtSignature` emitted on the Gemini wire MUST be valid standard base64 (Antigravity's Go protobuf client unmarshals `Part.thoughtSignature` into `[]byte` and fails with `illegal base64 data` on raw strings like `"skip_thought_signature_validator"`). Use `protocol.PlaceholderThoughtSignature` (`"c2tpcF90aG91Z2h0X3NpZ25hdHVyZV92YWxpZGF0b3I="`).
-  - Never smuggle provider-specific replay blobs through `Part.thoughtSignature` on outgoing Gemini responses. Store replay data server-side in the bounded, TTL-expiring, thread-safe in-memory `ReplayCache` (`internal/protocol/replay_cache.go`; zero disk persistence).
-  - For OpenAI Responses (`internal/protocol/responses.go`), cache replay prefixes only for official OpenAI endpoints when the prefix is non-empty and every `reasoning` item carries non-empty `encrypted_content` (`canReplayResponsesPrefix`).
-  - Keep `sanitizeCloudCodeRequestBody` (`internal/server/cloudcode.go`) as defense-in-depth for legacy transcripts that still carry old MoonAGY-synthetic markers: match ONLY `protocol.IsMoonAGYSyntheticThoughtSignature(sig)` (replace with `PlaceholderThoughtSignature` on `functionCall`/`function_call`, delete on thinking/other parts), fail open on parse/gzip errors, and never mutate genuine native Google signatures. Note that this passthrough sanitizer only sees native Gemini traffic when the Desktop Hook (`CLOUD_CODE_URL`) or IDE `jetski.cloudCodeUrl` routes native requests through `moonagy`, so keeping emitted wire signatures clean at the source is the primary guarantee.
+  - Never smuggle provider-specific replay blobs through `Part.thoughtSignature` on outgoing Gemini responses. Store replay data server-side in the bounded, TTL-expiring, thread-safe in-memory `ReplayCache` (`internal/adapters/protocol/replay_cache.go`; zero disk persistence).
+  - For OpenAI Responses (`internal/adapters/protocol/responses.go`), cache replay prefixes only for official OpenAI endpoints when the prefix is non-empty and every `reasoning` item carries non-empty `encrypted_content` (`canReplayResponsesPrefix`).
+  - Keep `sanitizeCloudCodeRequestBody` (`internal/adapters/inbound/server/cloudcode.go`) as defense-in-depth for legacy transcripts that still carry old MoonAGY-synthetic markers: match ONLY `protocol.IsMoonAGYSyntheticThoughtSignature(sig)` (replace with `PlaceholderThoughtSignature` on `functionCall`/`function_call`, delete on thinking/other parts), fail open on parse/gzip errors, and never mutate genuine native Google signatures. Note that this passthrough sanitizer only sees native Gemini traffic when the Desktop Hook (`CLOUD_CODE_URL`) or IDE `jetski.cloudCodeUrl` routes native requests through `moonagy`, so keeping emitted wire signatures clean at the source is the primary guarantee.
 
 ### 2. Avoid identical consecutive tool-call polling loops against strict upstreams
 - **Incident:** Anthropic-compatible upstreams such as Qwen reject repeated consecutive rounds containing the exact same tool call name and arguments with `HTTP 400: Repetitive tool calls detected in the conversation history`.
 - **Invariant:** When building agent workflows or diagnostics on top of `moonagy`, avoid polling with identical commands in tight loops; consolidate checks or wait reactively for completion notifications.
 
 ### 3. Report real sync disk changes (`settingsChanged`) instead of guessing restart requirements
-- **Lesson:** Telling users to restart Antigravity on every config save or showing a permanent green "Ready" banner creates friction and fatigue. `ApplySync` (`internal/antigravity/settings.go`) compares bytes before writing CLI/IDE settings and desktop hook files so `SyncStatus.SettingsChanged` is `true` only when on-disk integration files actually changed — letting MoonAGY Studio show a quiet header when healthy and surface a dismissible restart hint only when needed.
+- **Lesson:** Telling users to restart Antigravity on every config save or showing a permanent green "Ready" banner creates friction and fatigue. `ApplySync` (`internal/adapters/outbound/antigravity/settings.go`) compares bytes before writing CLI/IDE settings and desktop hook files so `SyncStatus.SettingsChanged` is `true` only when on-disk integration files actually changed — letting MoonAGY Studio show a quiet header when healthy and surface a dismissible restart hint only when needed.

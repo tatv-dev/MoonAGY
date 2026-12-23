@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"moonagy/internal/adapters/outbound/vault"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,12 +17,12 @@ import (
 	"syscall"
 	"time"
 
-	"moonagy/internal/antigravity"
-	"moonagy/internal/auth"
-	"moonagy/internal/config"
-	moonagyplugin "moonagy/internal/plugin"
-	"moonagy/internal/server"
-	"moonagy/internal/telemetry"
+	"moonagy/internal/adapters/inbound/server"
+	"moonagy/internal/adapters/outbound/antigravity"
+	"moonagy/internal/adapters/outbound/auth"
+	"moonagy/internal/adapters/outbound/telemetry"
+	"moonagy/internal/domain/config"
+	moonagyplugin "moonagy/plugin"
 )
 
 const version = "1.3.0"
@@ -107,7 +108,7 @@ func cmdServe(args []string) error {
 	portFlag := fs.Int("port", 0, "Override listen port on 127.0.0.1")
 	_ = fs.Parse(args)
 
-	store, err := config.NewStore(*cfgPath)
+	store, err := vault.NewStore(*cfgPath)
 	if err != nil {
 		return err
 	}
@@ -120,7 +121,7 @@ func cmdServe(args []string) error {
 		}
 	}
 
-	dataDir, err := config.DefaultDataDir()
+	dataDir, err := vault.DefaultDataDir()
 	if err != nil {
 		return err
 	}
@@ -167,7 +168,7 @@ func cmdSyncAntigravity(args []string) error {
 	unlock := fs.Bool("unlock-orchestrator", false, "Unlock Orchestrator/Executor mode for tiers whose catalog lacks it (persists to config; =false to disable)")
 	_ = fs.Parse(args)
 
-	store, err := config.NewStore(*cfgPath)
+	store, err := vault.NewStore(*cfgPath)
 	if err != nil {
 		return err
 	}
@@ -209,7 +210,7 @@ func flagWasSet(fs *flag.FlagSet, name string) bool {
 	return set
 }
 
-func persistUnlockOrchestratorSetting(store *config.Store, enabled bool) error {
+func persistUnlockOrchestratorSetting(store *vault.Store, enabled bool) error {
 	cfg := store.Get()
 	cfg.Antigravity.UnlockOrchestrator = enabled
 	if err := store.Save(cfg); err != nil {
@@ -218,7 +219,7 @@ func persistUnlockOrchestratorSetting(store *config.Store, enabled bool) error {
 	return nil
 }
 
-func saveUnlockOrchestratorSetting(store *config.Store, enabled bool) error {
+func saveUnlockOrchestratorSetting(store *vault.Store, enabled bool) error {
 	if err := persistUnlockOrchestratorSetting(store, enabled); err != nil {
 		return err
 	}
@@ -237,7 +238,7 @@ func cmdStatus(args []string) error {
 	cfgPath := fs.String("config", "", "Path to config.json vault")
 	_ = fs.Parse(args)
 
-	store, err := config.NewStore(*cfgPath)
+	store, err := vault.NewStore(*cfgPath)
 	if err != nil {
 		return err
 	}
@@ -272,7 +273,7 @@ func cmdDoctor(args []string) error {
 	jsonOut := fs.Bool("json", false, "Emit machine-readable JSON diagnostics")
 	_ = fs.Parse(args)
 
-	store, err := config.NewStore(*cfgPath)
+	store, err := vault.NewStore(*cfgPath)
 	if err != nil {
 		return err
 	}
@@ -372,7 +373,7 @@ func cmdInstall(args []string) error {
 	unlock := fs.Bool("unlock-orchestrator", false, "Unlock Orchestrator/Executor mode for tiers whose catalog lacks it (persists to config)")
 	_ = fs.Parse(args)
 
-	store, storeErr := config.NewStore("")
+	store, storeErr := vault.NewStore("")
 	unlockRequested := flagWasSet(fs, "unlock-orchestrator")
 	if unlockRequested && storeErr != nil {
 		return fmt.Errorf("load config vault for --unlock-orchestrator: %w", storeErr)
@@ -423,7 +424,7 @@ func cmdUninstall(args []string) error {
 	fmt.Println("✓", msg)
 
 	if !*keep {
-		if store, err := config.NewStore(""); err == nil {
+		if store, err := vault.NewStore(""); err == nil {
 			if st, rerr := antigravity.RemoveSync(store.Get()); rerr == nil {
 				fmt.Printf("✓ Cleaned moonagy entries from %s\n", st.SettingsPath)
 			}
@@ -431,7 +432,7 @@ func cmdUninstall(args []string) error {
 	}
 
 	if *purge {
-		if cfgDir, err := config.DefaultConfigDir(); err == nil && cfgDir != "" {
+		if cfgDir, err := vault.DefaultConfigDir(); err == nil && cfgDir != "" {
 			clean := filepath.Clean(cfgDir)
 			if filepath.Base(clean) == "moonagy" {
 				_ = os.RemoveAll(clean)
@@ -452,7 +453,7 @@ func cmdUninstall(args []string) error {
 // cmdLaunchAgy launches an isolated `agy` CLI session routed through our local
 // gateway without modifying global OAuth settings.
 func cmdLaunchAgy(args []string) error {
-	store, err := config.NewStore("")
+	store, err := vault.NewStore("")
 	if err != nil {
 		return err
 	}
@@ -623,6 +624,9 @@ func copyDir(src, dst string) error {
 		if err != nil {
 			return err
 		}
+		if filepath.Ext(path) == ".go" {
+			return nil
+		}
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
 			return err
@@ -640,14 +644,14 @@ func copyDir(src, dst string) error {
 }
 
 // extractEmbeddedPlugin writes the plugin copy embedded in this binary
-// (internal/plugin/dist) to dstDir, so release-binary users get the full
+// (plugin/) to dstDir, so release-binary users get the full
 // MoonAGY Studio plugin without cloning the repository.
 func extractEmbeddedPlugin(dstDir string) error {
-	return fs.WalkDir(moonagyplugin.Assets, "dist", func(path string, d fs.DirEntry, err error) error {
+	return fs.WalkDir(moonagyplugin.Assets, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel("dist", path)
+		rel, err := filepath.Rel(".", path)
 		if err != nil {
 			return err
 		}
@@ -668,7 +672,7 @@ func cmdMCP(args []string) error {
 	cfgPath := fs.String("config", "", "Path to config.json vault")
 	_ = fs.Parse(args)
 
-	store, err := config.NewStore(*cfgPath)
+	store, err := vault.NewStore(*cfgPath)
 	if err != nil {
 		return err
 	}
@@ -682,7 +686,7 @@ func cmdHook(args []string) error {
 	}
 	switch args[0] {
 	case "session-start":
-		store, err := config.NewStore("")
+		store, err := vault.NewStore("")
 		if err != nil {
 			fmt.Println("{}")
 			return nil

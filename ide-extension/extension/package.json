@@ -2,7 +2,7 @@
   "name": "moonagy-ide",
   "displayName": "MoonAGY",
   "description": "Control panel for MoonAGY local gateway on Windows: Start/Restart/Stop gateway, sync models, toggle Windows MoonAGY env, and manage ChatGPT/API providers.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "moonagy",
   "author": "moonio.vn",
   "engines": {

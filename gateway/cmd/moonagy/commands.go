@@ -8,15 +8,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"moonagy/internal/adapters/outbound/vault"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"moonagy/internal/antigravity"
-	"moonagy/internal/auth"
-	"moonagy/internal/config"
+	"moonagy/internal/adapters/outbound/antigravity"
+	"moonagy/internal/adapters/outbound/auth"
+	"moonagy/internal/domain/config"
 )
 
 type providerPreset struct {
@@ -195,7 +196,7 @@ func cmdAddProvider(args []string) error {
 		models = append(models, mc)
 	}
 
-	store, err := config.NewStore(*cfgPath)
+	store, err := vault.NewStore(*cfgPath)
 	if err != nil {
 		return err
 	}
@@ -384,7 +385,7 @@ func cmdDetectLocal(args []string) error {
 	found := probeLocalRuntimesDirect()
 	added := 0
 	if *addFlag && len(found) > 0 {
-		store, err := config.NewStore(*cfgPath)
+		store, err := vault.NewStore(*cfgPath)
 		if err != nil {
 			return err
 		}
@@ -471,7 +472,7 @@ func cmdTestTools(args []string) error {
 	if strings.TrimSpace(*providerID) == "" {
 		return errors.New("--provider is required")
 	}
-	store, err := config.NewStore(*cfgPath)
+	store, err := vault.NewStore(*cfgPath)
 	if err != nil {
 		return err
 	}
@@ -519,7 +520,7 @@ func cmdChatGPT(args []string) error {
 	stickyFlag := fs.Int("sticky", 0, "Round-robin sticky limit (consecutive uses per account, 1..50)")
 	_ = fs.Parse(rest)
 
-	store, err := config.NewStore(*cfgPath)
+	store, err := vault.NewStore(*cfgPath)
 	if err != nil {
 		return err
 	}
