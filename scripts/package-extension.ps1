@@ -14,7 +14,7 @@ if ($package.publisher -cne 'moonagy' -or $package.name -cne 'moonagy-ide' -or
 # Ship only runtime files, never tests, other builds or local configuration.
 $files = @(
     '[Content_Types].xml', 'extension.vsixmanifest', 'extension/package.json',
-    'extension/extension.js', 'extension/claude_provider.js',
+    'extension/extension.js', 'extension/custom_provider.js', 'extension/claude_provider.js',
     'extension/gemini_provider.js', 'extension/search_ai_provider.js', 'extension/media/icon.svg'
 )
 foreach ($name in $files) {

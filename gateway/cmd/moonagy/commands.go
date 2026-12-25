@@ -38,6 +38,7 @@ var cliPresets = map[string]providerPreset{
 	"anthropic":        {ID: "anthropic", Name: "Anthropic", API: "anthropic-messages", Auth: "apiKey", BaseURL: "https://api.anthropic.com", DefaultModel: "claude-sonnet-5-6", Reasoning: true, ContextWindow: 1000000, MaxTokens: 128000},
 	"openai":           {ID: "openai", Name: "OpenAI", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.openai.com/v1", DefaultModel: "gpt-6.3-astra", Reasoning: true, ContextWindow: 1050000, MaxTokens: 128000},
 	"openai-responses": {ID: "openai-responses", Name: "OpenAI Responses", API: "openai-responses", Auth: "bearer", BaseURL: "https://api.openai.com/v1", DefaultModel: "gpt-6.3-astra", Reasoning: true, ContextWindow: 1050000, MaxTokens: 128000},
+	"flyrouter":        {ID: "flyrouter", Name: "FlyRouter", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.flyrouter.ai/v1", DefaultModel: "deepseek-v4.1-flash-1214-free", Reasoning: true, ContextWindow: 128000, MaxTokens: 16384},
 	"openrouter":       {ID: "openrouter", Name: "OpenRouter", API: "openai-compatible", Auth: "bearer", BaseURL: "https://openrouter.ai/api/v1", DefaultModel: "anthropic/claude-sonnet-5.6", Reasoning: true, ContextWindow: 1000000, MaxTokens: 128000},
 	"deepseek":         {ID: "deepseek", Name: "DeepSeek", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.deepseek.com/v1", DefaultModel: "deepseek-flash", Reasoning: true, ContextWindow: 1048576, MaxTokens: 393216},
 	"deepseek-v4":      {ID: "deepseek-v4", Name: "DeepSeek V4", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.deepseek.com/v1", DefaultModel: "deepseek-v4-pro", Reasoning: true, ContextWindow: 1048576, MaxTokens: 393216},
@@ -56,7 +57,7 @@ var cliPresets = map[string]providerPreset{
 func cmdAddProvider(args []string) error {
 	fs := flag.NewFlagSet("add-provider", flag.ExitOnError)
 	cfgPath := fs.String("config", "", "Path to config.json vault")
-	presetFlag := fs.String("preset", "", "Preset name (anthropic, openai, openai-responses, openrouter, deepseek, deepseek-v4, groq, together, fireworks, gemini, qwen, zai, kimi, ollama, lmstudio, chatgpt)")
+	presetFlag := fs.String("preset", "", "Preset name (anthropic, openai, openai-responses, openrouter, flyrouter, deepseek, deepseek-v4, groq, together, fireworks, gemini, qwen, zai, kimi, ollama, lmstudio, chatgpt)")
 	idFlag := fs.String("id", "", "Provider ID")
 	nameFlag := fs.String("name", "", "Display name")
 	apiFlag := fs.String("api", "", "API dialect: anthropic-messages | openai-compatible | openai-responses")
@@ -76,7 +77,7 @@ func cmdAddProvider(args []string) error {
 	presetKey := strings.ToLower(strings.TrimSpace(*presetFlag))
 	p, hasPreset := cliPresets[presetKey]
 	if presetKey != "" && !hasPreset {
-		return fmt.Errorf("unknown preset %q (try: anthropic, openai, openai-responses, openrouter, deepseek, deepseek-v4, groq, together, fireworks, gemini, qwen, zai, kimi, ollama, lmstudio, chatgpt)", *presetFlag)
+		return fmt.Errorf("unknown preset %q (try: anthropic, openai, openai-responses, openrouter, flyrouter, deepseek, deepseek-v4, groq, together, fireworks, gemini, qwen, zai, kimi, ollama, lmstudio, chatgpt)", *presetFlag)
 	}
 
 	id := strings.TrimSpace(*idFlag)

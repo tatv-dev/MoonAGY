@@ -596,6 +596,27 @@ class MoonAgyViewProvider {
       this.isBusy = true;
       try {
         switch (msg.type) {
+          case 'customProvider': {
+            const custom = require('./custom_provider');
+            const reply = data => webviewView.webview.postMessage({type: 'customResult', ...data});
+            if (msg.action === 'parse') {
+              await reply({fields: custom.parseCurl(msg.curl), toast: 'Review the destination and API key before connecting.'});
+              break;
+            }
+            const {args, payload} = custom.draft(msg);
+            if (msg.action === 'save') {
+              const result = await runExec(BIN_PATH, args, 20000, { MOONAGY_TMP_KEY: payload.apiKey });
+              if (!result.ok) throw Error('Could not add provider. Check gateway installation, URL, model IDs and alias.');
+              await restartGateway();
+              await reply({saved: true});
+              await this.pushState('Provider saved and synced.');
+            } else {
+              await ensureGatewayOnline();
+              const ids = await custom.probe(msg.action, payload, httpJson);
+              await reply({ids, toast: ids.length ? 'Select models below.' : 'Passed: ' + msg.action + ' / ' + payload.modelId});
+            }
+            break;
+          }
           case 'loadState':
             await this.ensureAndPush(false);
             break;
@@ -921,6 +942,11 @@ function getHtml() {
   .input-wrap input { padding-right: 30px; }
   .input-eye { position: absolute; right: 3px; width: 24px; height: 24px; }
   .input-eye:hover:not(:disabled) { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); border-color: transparent; }
+  #curlText { width:100%; resize:vertical; color:var(--vscode-input-foreground); background:var(--vscode-input-background); }
+  #curlPanel summary { cursor:pointer; margin-bottom:6px; }
+  #customChecks { width:100%; }
+  #customModels { max-height:160px; overflow:auto; overflow-wrap:anywhere; }
+  #customModels label, #customFields label { display:block; margin:6px 0; }
   .select-wrap { position: relative; display: flex; align-items: center; width: 100%; }
   .select-chev { position: absolute; right: 10px; color: var(--muted); pointer-events: none; }
   input[type="text"], input[type="password"], input[type="search"], select {
@@ -1145,6 +1171,8 @@ function getHtml() {
         <div class="select-wrap">
           <select id="presetInput">
             <option value="openrouter">openrouter</option>
+            <option value="custom">Custom API</option>
+            <option value="flyrouter">FlyRouter</option>
             <option value="openai">openai</option>
             <option value="openai-responses">openai-responses</option>
             <option value="anthropic">anthropic</option>
@@ -1162,6 +1190,23 @@ function getHtml() {
         </div>
       </div>
       <div class="field">
+        <details id="curlPanel">
+          <summary>Import cURL</summary>
+          <textarea id="curlText" rows="4" spellcheck="false" autocomplete="off" placeholder="Paste a POST example here (visible text)"></textarea>
+          <button class="btn" id="parseCurl">Parse &amp; Fill</button>
+        </details>
+        <div id="customFields" class="hidden">
+          <label for="customName">Provider Name</label>
+          <input type="text" id="customName" placeholder="Unique provider name" />
+          <label for="customApi">API Format</label>
+          <div class="select-wrap"><select id="customApi">
+            <option value="openai-compatible">OpenAI Chat Completions</option>
+            <option value="openai-responses">OpenAI Responses</option>
+            <option value="anthropic-messages">Anthropic Messages</option>
+          </select><svg class="select-chev" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"><path d="M4 6l4 4 4-4"/></svg></div>
+          <label for="customUrl">Base URL</label>
+          <input type="text" id="customUrl" placeholder="https://api.example.com/v1" />
+        </div>
         <label class="muted" for="modelInput">Model ID</label>
         <input id="modelInput" type="text" placeholder="Optional: leave blank for preset default" />
       </div>
@@ -1173,6 +1218,14 @@ function getHtml() {
             <svg id="eyeOpenIcon" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             <svg id="eyeOffIcon" class="hidden" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
           </button>
+        </div>
+      </div>
+      <div class="btns">
+        <div class="hidden" id="customChecks">
+          <div class="btns"><button class="btn" id="fetchCustom">Fetch Models</button><button class="btn" id="testCustom">Test Connection</button><button class="btn" id="toolsCustom">Test Tools</button></div>
+          <div class="muted">Tests use the first model and may incur charges.</div>
+          <div id="customModels"></div>
+          <input type="text" id="customAlias" aria-label="Model alias" placeholder="Optional alias (single model)" />
         </div>
       </div>
       <div class="btns">
@@ -1305,7 +1358,71 @@ document.getElementById('btnToggleApiKey').addEventListener('click', () => {
   btn.setAttribute('aria-label', btn.title);
 });
 document.getElementById('connectGemini').addEventListener('click', () => send('connectGemini', {}, 'Connecting Gemini Chat...'));
+const field = id => document.getElementById(id);
+const isCustom = () => ['custom','flyrouter'].includes(field('presetInput').value);
+function resetProvider() {
+  const fly = field('presetInput').value === 'flyrouter';
+  field('customFields').classList.toggle('hidden', !isCustom());
+  field('customChecks').classList.toggle('hidden', !isCustom());
+  field('customModels').replaceChildren();
+  field('customAlias').value = field('apiKeyInput').value = '';
+  field('apiKeyInput').type = 'password';
+  field('modelInput').placeholder = isCustom() ? 'Model IDs, comma-separated' : 'Optional: leave blank for preset default';
+  field('modelInput').value = fly ? 'deepseek-v4.1-flash-1214-free' : '';
+  field('customName').value = fly ? 'FlyRouter' : '';
+  field('customUrl').value = fly ? 'https://api.flyrouter.ai/v1' : '';
+  field('customApi').value = 'openai-compatible';
+  for (const id of ['customName','customUrl','customApi']) field(id).disabled = fly;
+}
+field('presetInput').onchange = resetProvider;
+field('customUrl').oninput = () => { field('apiKeyInput').value = ''; field('customModels').replaceChildren(); };
+field('parseCurl').onclick = () => {
+  send('customProvider', {action:'parse', curl:field('curlText').value}, 'Parsing locally...');
+  field('curlText').value = '';
+};
+function customAction(action) {
+  send('customProvider', {action, preset:field('presetInput').value, name:field('customName').value, api:field('customApi').value,
+    baseUrl:field('customUrl').value, apiKey:field('apiKeyInput').value, model:field('modelInput').value, alias:field('customAlias').value}, 'Processing provider...');
+}
+field('fetchCustom').onclick = () => customAction('models');
+field('testCustom').onclick = () => customAction('test');
+field('toolsCustom').onclick = () => customAction('test-tools');
+const selectedIds = () => new Set(field('modelInput').value.split(',').map(s => s.trim()).filter(Boolean));
+field('modelInput').oninput = () => {
+  const selected = selectedIds();
+  field('customModels').querySelectorAll('input').forEach(box => { box.checked = selected.has(box.value); });
+};
+function customResult(msg) {
+  if (msg.saved) { field('apiKeyInput').value = ''; return; }
+  if (msg.fields) {
+    const f = msg.fields;
+    field('presetInput').value = f.baseUrl === 'https://api.flyrouter.ai/v1' && f.api === 'openai-compatible' ? 'flyrouter' : 'custom';
+    resetProvider();
+    field('customName').value = f.name;
+    field('customUrl').value = f.baseUrl;
+    field('customApi').value = f.api;
+    field('apiKeyInput').value = f.apiKey;
+    field('modelInput').value = f.model;
+    field('curlPanel').open = false;
+  }
+  if (msg.ids?.length) {
+    const list = field('customModels'), selected = selectedIds();
+    list.replaceChildren();
+    for (const id of msg.ids) {
+      const label = document.createElement('label'), box = document.createElement('input');
+      box.type = 'checkbox'; box.value = id; box.checked = selected.has(id);
+      box.onchange = () => {
+        const ids = selectedIds();
+        if (box.checked) ids.add(id); else ids.delete(id);
+        field('modelInput').value = [...ids].join(', ');
+      };
+      label.append(box, ' ' + id); list.append(label);
+    }
+  }
+  setBusy(false, msg.toast);
+}
 document.getElementById('btnAddProvider').addEventListener('click', () => {
+  if (isCustom()) return customAction('save');
   const preset = document.getElementById('presetInput').value;
   const model = document.getElementById('modelInput').value;
   const apiKey = document.getElementById('apiKeyInput').value;
@@ -1516,6 +1633,7 @@ function render(state) {
 
 window.addEventListener('message', (ev) => {
   const msg = ev.data || {};
+  if (msg.type === 'customResult') return customResult(msg);
   if (msg.type === 'state') {
     if (msg.isAuto && busy) return;
     if (msg.state) render(msg.state);

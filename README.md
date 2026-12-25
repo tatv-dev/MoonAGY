@@ -51,6 +51,7 @@ Omit `--model` or leave Model ID blank in the IDE to use the preset. Existing co
 | `openai` | `gpt-6.3-astra` |
 | `openai-responses` | `gpt-6.3-astra` |
 | `chatgpt` | `gpt-6.3-astra` |
+| `flyrouter` | `deepseek-v4.1-flash-1214-free` |
 | `openrouter` | `anthropic/claude-sonnet-5.6` |
 | `deepseek` | `deepseek-flash` |
 | `deepseek-v4` | `deepseek-v4-pro` |
@@ -61,6 +62,14 @@ Omit `--model` or leave Model ID blank in the IDE to use the preset. Existing co
 | `qwen` | `qwen4-max` |
 | `zai` | `glm-5.4` |
 | `kimi` | `kimi-k3.1-pro` |
+
+### Custom APIs and FlyRouter
+
+In Settings, choose **FlyRouter** or **Custom**. For Custom, enter a unique name, format and HTTPS base URL, or paste a literal POST example under **Import cURL**. Parse & Fill reads the URL, Bearer or x-api-key header and JSON model locally; it never executes shell commands or replays messages. Review the destination before testing or saving. Use a distinct name for each endpoint.
+
+Fetch Models and check one or more IDs, or enter comma-separated IDs manually. Tests use the first model and can incur charges. An alias applies to a single model. Add & Sync saves the provider and restarts the gateway.
+
+CLI: `moonagy add-provider --preset flyrouter --api-key-env FLYROUTER_API_KEY --sync`
 
 ## Google Search AI Mode (Browser Bridge)
 

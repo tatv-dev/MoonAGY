@@ -1483,6 +1483,7 @@ const HTML = `<!DOCTYPE html>
             <option value="openai">OpenAI (Chat Completions)</option>
             <option value="openai-responses">OpenAI (Responses API / GPT-5+)</option>
             <option value="anthropic">Anthropic Messages API (/v1/messages)</option>
+            <option value="flyrouter">FlyRouter</option>
             <option value="openrouter">OpenRouter (openrouter.ai/api/v1)</option>
             <option value="deepseek">DeepSeek (api.deepseek.com/v1)</option>
             <option value="deepseek-v4">DeepSeek V4 Pro</option>
@@ -3721,6 +3722,7 @@ function addProviderPreset(kind) {
     anthropic: { id: 'anthropic-' + n, name: 'Anthropic ' + n, api: 'anthropic-messages', auth: 'apiKey', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-5-6', contextWindow: 1000000, maxTokens: 128000 },
     openai: { id: 'openai-' + n, name: 'OpenAI ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.3-astra', contextWindow: 1050000, maxTokens: 128000 },
     'openai-responses': { id: 'openai-resp-' + n, name: 'OpenAI Responses ' + n, api: 'openai-responses', auth: 'bearer', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.3-astra', contextWindow: 1050000, maxTokens: 128000 },
+    flyrouter: { id: 'flyrouter-' + n, name: 'FlyRouter ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.flyrouter.ai/v1', model: 'deepseek-v4.1-flash-1214-free', contextWindow: 128000, maxTokens: 16384 },
     openrouter: { id: 'openrouter-' + n, name: 'OpenRouter ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-sonnet-5.6', contextWindow: 1000000, maxTokens: 128000 },
     deepseek: { id: 'deepseek-' + n, name: 'DeepSeek ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash', contextWindow: 1048576, maxTokens: 393216 },
     'deepseek-v4': { id: 'deepseek-v4-' + n, name: 'DeepSeek V4 ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-v4-pro', contextWindow: 1048576, maxTokens: 393216 },
