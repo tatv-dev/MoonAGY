@@ -18,7 +18,7 @@ When shell access is available, all common setup and diagnostics tasks run clean
 - **Full diagnostics**: `moonagy doctor --json`
 - **Auto-detect & add local runtimes** (Ollama, LM Studio, vLLM, llama.cpp): `moonagy detect-local --add --sync --json`
 - **Add any cloud provider** (using env var for secret safety):
-  `moonagy add-provider --preset openrouter --api-key-env OPENROUTER_API_KEY --model anthropic/claude-sonnet-4.5 --sync --json`
+  `moonagy add-provider --preset openrouter --api-key-env OPENROUTER_API_KEY --model anthropic/claude-sonnet-5.6 --sync --json`
   Supported presets: `anthropic`, `openai`, `openai-responses`, `openrouter`, `deepseek`, `groq`, `together`, `fireworks`, `gemini`, `qwen`, `zai`, `kimi`, `ollama`, `lmstudio`, `chatgpt`
 - **Verify tool-calling compatibility**: `moonagy test-tools --provider <id> --model <modelId> --json`
 - **ChatGPT Subscription OAuth**: `moonagy chatgpt status --json` / `moonagy chatgpt models --add --sync --json`

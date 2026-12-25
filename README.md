@@ -37,9 +37,30 @@ git clone https://github.com/tatv-dev/MoonAGY.git && cd MoonAGY/gateway
 
 ```bash
 moonagy detect-local --add --sync
-moonagy add-provider --preset openrouter --api-key-env OPENROUTER_API_KEY --model anthropic/claude-sonnet-4.5 --sync
+moonagy add-provider --preset openrouter --api-key-env OPENROUTER_API_KEY --model anthropic/claude-sonnet-5.6 --sync
 moonagy chatgpt login && moonagy chatgpt models --add --sync
 ```
+
+### Cloud preset defaults (2026-12-25)
+
+Omit `--model` or leave Model ID blank in the IDE to use the preset. Existing configurations are not migrated. Account access and pricing vary; ChatGPT login and local detection use discovered models.
+
+| Preset | Default model |
+|---|---|
+| `anthropic` | `claude-sonnet-5-6` |
+| `openai` | `gpt-6.3-astra` |
+| `openai-responses` | `gpt-6.3-astra` |
+| `chatgpt` | `gpt-6.3-astra` |
+| `openrouter` | `anthropic/claude-sonnet-5.6` |
+| `deepseek` | `deepseek-flash` |
+| `deepseek-v4` | `deepseek-v4-pro` |
+| `groq` | `openai/gpt-oss-120b` |
+| `together` | `deepseek-ai/DeepSeek-V4.1-Flash-1214` |
+| `fireworks` | `accounts/fireworks/models/deepseek-v4p1-flash-1214` |
+| `gemini` | `gemini-helium` |
+| `qwen` | `qwen4-max` |
+| `zai` | `glm-5.4` |
+| `kimi` | `kimi-k3.1-pro` |
 
 ## Google Search AI Mode (Browser Bridge)
 

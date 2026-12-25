@@ -3,7 +3,7 @@ const ANTHROPIC_PROVIDER_NAME = 'Anthropic';
 const ANTHROPIC_API = 'anthropic-messages';
 const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
 const ANTHROPIC_AUTH = 'apiKey';
-const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-5';
+const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-6';
 
 function isMaskedSecret(value) {
   const s = String(value || '').trim();
@@ -18,8 +18,8 @@ function buildClaudeModelConfig(id, name) {
     enabled: true,
     inputs: ['text'],
     reasoning: true,
-    contextWindow: 200000,
-    maxTokens: 64000,
+    contextWindow: id === DEFAULT_CLAUDE_MODEL ? 1000000 : 200000,
+    maxTokens: id === DEFAULT_CLAUDE_MODEL ? 128000 : 64000,
     defaultMaxOut: 16384,
     supportsTools: true,
     thinking: {

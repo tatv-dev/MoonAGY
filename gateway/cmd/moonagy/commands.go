@@ -35,28 +35,28 @@ type providerPreset struct {
 }
 
 var cliPresets = map[string]providerPreset{
-	"anthropic":        {ID: "anthropic", Name: "Anthropic", API: "anthropic-messages", Auth: "apiKey", BaseURL: "https://api.anthropic.com", DefaultModel: "claude-sonnet-4-5", Reasoning: true, ContextWindow: 200000, MaxTokens: 64000},
-	"openai":           {ID: "openai", Name: "OpenAI", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.openai.com/v1", DefaultModel: "gpt-4.1", Reasoning: false, ContextWindow: 1000000, MaxTokens: 32768},
-	"openai-responses": {ID: "openai-responses", Name: "OpenAI Responses", API: "openai-responses", Auth: "bearer", BaseURL: "https://api.openai.com/v1", DefaultModel: "gpt-5.4", Reasoning: true, ContextWindow: 400000, MaxTokens: 128000},
-	"openrouter":       {ID: "openrouter", Name: "OpenRouter", API: "openai-compatible", Auth: "bearer", BaseURL: "https://openrouter.ai/api/v1", DefaultModel: "anthropic/claude-sonnet-4.5", Reasoning: true, ContextWindow: 200000, MaxTokens: 32768},
-	"deepseek":         {ID: "deepseek", Name: "DeepSeek", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.deepseek.com/v1", DefaultModel: "deepseek-chat", Reasoning: false, ContextWindow: 128000, MaxTokens: 8192},
-	"deepseek-v4":      {ID: "deepseek-v4", Name: "DeepSeek V4", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.deepseek.com/v1", DefaultModel: "deepseek-flash", Reasoning: true, ContextWindow: 1000000, MaxTokens: 65536},
-	"groq":             {ID: "groq", Name: "Groq", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.groq.com/openai/v1", DefaultModel: "llama-3.3-70b-versatile", Reasoning: false, ContextWindow: 128000, MaxTokens: 32768},
-	"together":         {ID: "together", Name: "Together AI", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.together.xyz/v1", DefaultModel: "meta-llama/Llama-3.3-70B-Instruct-Turbo", Reasoning: false, ContextWindow: 128000, MaxTokens: 16384},
-	"fireworks":        {ID: "fireworks", Name: "Fireworks AI", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.fireworks.ai/inference/v1", DefaultModel: "accounts/fireworks/models/deepseek-v3", Reasoning: false, ContextWindow: 128000, MaxTokens: 16384},
-	"gemini":           {ID: "gemini-api", Name: "Google AI Studio", API: "openai-compatible", Auth: "bearer", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", DefaultModel: "gemini-2.5-pro", Reasoning: true, ContextWindow: 1000000, MaxTokens: 65536},
-	"qwen":             {ID: "qwen", Name: "Qwen / DashScope", API: "openai-compatible", Auth: "bearer", BaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", DefaultModel: "qwen-max", Reasoning: true, ContextWindow: 128000, MaxTokens: 32768},
-	"zai":              {ID: "zai", Name: "Z.ai / GLM", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.z.ai/api/paas/v4", DefaultModel: "glm-5.3", Reasoning: true, ContextWindow: 200000, MaxTokens: 32768},
-	"kimi":             {ID: "kimi", Name: "Moonshot / Kimi", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.moonshot.ai/v1", DefaultModel: "kimi-k2.5", Reasoning: true, ContextWindow: 256000, MaxTokens: 32768},
+	"anthropic":        {ID: "anthropic", Name: "Anthropic", API: "anthropic-messages", Auth: "apiKey", BaseURL: "https://api.anthropic.com", DefaultModel: "claude-sonnet-5-6", Reasoning: true, ContextWindow: 1000000, MaxTokens: 128000},
+	"openai":           {ID: "openai", Name: "OpenAI", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.openai.com/v1", DefaultModel: "gpt-6.3-astra", Reasoning: true, ContextWindow: 1050000, MaxTokens: 128000},
+	"openai-responses": {ID: "openai-responses", Name: "OpenAI Responses", API: "openai-responses", Auth: "bearer", BaseURL: "https://api.openai.com/v1", DefaultModel: "gpt-6.3-astra", Reasoning: true, ContextWindow: 1050000, MaxTokens: 128000},
+	"openrouter":       {ID: "openrouter", Name: "OpenRouter", API: "openai-compatible", Auth: "bearer", BaseURL: "https://openrouter.ai/api/v1", DefaultModel: "anthropic/claude-sonnet-5.6", Reasoning: true, ContextWindow: 1000000, MaxTokens: 128000},
+	"deepseek":         {ID: "deepseek", Name: "DeepSeek", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.deepseek.com/v1", DefaultModel: "deepseek-flash", Reasoning: true, ContextWindow: 1048576, MaxTokens: 393216},
+	"deepseek-v4":      {ID: "deepseek-v4", Name: "DeepSeek V4", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.deepseek.com/v1", DefaultModel: "deepseek-v4-pro", Reasoning: true, ContextWindow: 1048576, MaxTokens: 393216},
+	"groq":             {ID: "groq", Name: "Groq", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.groq.com/openai/v1", DefaultModel: "openai/gpt-oss-120b", Reasoning: true, ContextWindow: 131072, MaxTokens: 65536},
+	"together":         {ID: "together", Name: "Together AI", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.together.xyz/v1", DefaultModel: "deepseek-ai/DeepSeek-V4.1-Flash-1214", Reasoning: true, ContextWindow: 1048576, MaxTokens: 384000},
+	"fireworks":        {ID: "fireworks", Name: "Fireworks AI", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.fireworks.ai/inference/v1", DefaultModel: "accounts/fireworks/models/deepseek-v4p1-flash-1214", Reasoning: true, ContextWindow: 1048576, MaxTokens: 384000},
+	"gemini":           {ID: "gemini-api", Name: "Google AI Studio", API: "openai-compatible", Auth: "bearer", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", DefaultModel: "gemini-helium", Reasoning: true, ContextWindow: 1048576, MaxTokens: 65536},
+	"qwen":             {ID: "qwen", Name: "Qwen / DashScope", API: "openai-compatible", Auth: "bearer", BaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", DefaultModel: "qwen4-max", Reasoning: true, ContextWindow: 1000000, MaxTokens: 262144},
+	"zai":              {ID: "zai", Name: "Z.ai / GLM", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.z.ai/api/paas/v4", DefaultModel: "glm-5.4", Reasoning: true, ContextWindow: 1000000, MaxTokens: 131072},
+	"kimi":             {ID: "kimi", Name: "Moonshot / Kimi", API: "openai-compatible", Auth: "bearer", BaseURL: "https://api.moonshot.ai/v1", DefaultModel: "kimi-k3.1-pro", Reasoning: true, ContextWindow: 1048576, MaxTokens: 1048576},
 	"ollama":           {ID: "ollama", Name: "Ollama (Local)", API: "openai-compatible", Auth: "none", BaseURL: "http://127.0.0.1:11434/v1", DefaultModel: "llama3.3", Reasoning: false, ContextWindow: 128000, MaxTokens: 16384},
 	"lmstudio":         {ID: "lmstudio", Name: "LM Studio (Local)", API: "openai-compatible", Auth: "none", BaseURL: "http://127.0.0.1:1234/v1", DefaultModel: "local-model", Reasoning: false, ContextWindow: 128000, MaxTokens: 16384},
-	"chatgpt":          {ID: "chatgpt", Name: "ChatGPT Subscription", API: "openai-responses", Auth: "chatgpt-oauth", BaseURL: auth.DefaultSIWCResourceURL, DefaultModel: "gpt-5.4", Reasoning: true, ContextWindow: 400000, MaxTokens: 128000},
+	"chatgpt":          {ID: "chatgpt", Name: "ChatGPT Subscription", API: "openai-responses", Auth: "chatgpt-oauth", BaseURL: auth.DefaultSIWCResourceURL, DefaultModel: "gpt-6.3-astra", Reasoning: true, ContextWindow: 1050000, MaxTokens: 128000},
 }
 
 func cmdAddProvider(args []string) error {
 	fs := flag.NewFlagSet("add-provider", flag.ExitOnError)
 	cfgPath := fs.String("config", "", "Path to config.json vault")
-	presetFlag := fs.String("preset", "", "Preset name (anthropic, openai, openai-responses, openrouter, deepseek, groq, together, fireworks, gemini, qwen, zai, kimi, ollama, lmstudio, chatgpt)")
+	presetFlag := fs.String("preset", "", "Preset name (anthropic, openai, openai-responses, openrouter, deepseek, deepseek-v4, groq, together, fireworks, gemini, qwen, zai, kimi, ollama, lmstudio, chatgpt)")
 	idFlag := fs.String("id", "", "Provider ID")
 	nameFlag := fs.String("name", "", "Display name")
 	apiFlag := fs.String("api", "", "API dialect: anthropic-messages | openai-compatible | openai-responses")
@@ -76,7 +76,7 @@ func cmdAddProvider(args []string) error {
 	presetKey := strings.ToLower(strings.TrimSpace(*presetFlag))
 	p, hasPreset := cliPresets[presetKey]
 	if presetKey != "" && !hasPreset {
-		return fmt.Errorf("unknown preset %q (try: anthropic, openai, openai-responses, openrouter, deepseek, groq, ollama, lmstudio, chatgpt)", *presetFlag)
+		return fmt.Errorf("unknown preset %q (try: anthropic, openai, openai-responses, openrouter, deepseek, deepseek-v4, groq, together, fireworks, gemini, qwen, zai, kimi, ollama, lmstudio, chatgpt)", *presetFlag)
 	}
 
 	id := strings.TrimSpace(*idFlag)

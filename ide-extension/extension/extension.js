@@ -777,7 +777,7 @@ class MoonAgyViewProvider {
               model = await vscode.window.showQuickPick(models, { title: 'Gemini Chat — Add & Sync', placeHolder: 'Select a model to save the key and restart Gateway. Check pricing in AI Studio.' });
               if (!model) { await this.pushState('Gemini setup cancelled.'); break; }
             }
-            if (!preset || !model || !apiKey) throw new Error('Please fill in Preset, Model ID, and API Key');
+            if (!preset || !apiKey) throw new Error('Please fill in Preset and API Key');
             let balanceText = '';
             if (preset === 'deepseek' || preset === 'deepseek-v4') {
               const bal = await verifyDeepSeekKey(apiKey);
@@ -785,13 +785,13 @@ class MoonAgyViewProvider {
             }
             const r = await runExec(
               BIN_PATH,
-              ['add-provider', '--preset', preset, ...(guided ? ['--id', 'gemini-chat', '--name', 'Gemini Chat', '--alias', 'chat-' + model] : []), '--api-key-env', 'MOONAGY_TMP_KEY', '--model', model, '--sync', '--json'],
+              ['add-provider', '--preset', preset, ...(guided ? ['--id', 'gemini-chat', '--name', 'Gemini Chat', '--alias', 'chat-' + model] : []), '--api-key-env', 'MOONAGY_TMP_KEY', ...(model ? ['--model', model] : []), '--sync', '--json'],
               20000,
               { MOONAGY_TMP_KEY: apiKey },
             );
             if (!r.ok) throw new Error(r.stderr || r.error || 'Failed to add provider');
             await restartGateway();
-            await this.pushState(`Added ${preset}/${model}${balanceText} and restarted Gateway!`);
+            await this.pushState(`Added ${preset}/${model || 'default'}${balanceText} and restarted Gateway!`);
             break;
           }
           default:
@@ -1146,6 +1146,7 @@ function getHtml() {
           <select id="presetInput">
             <option value="openrouter">openrouter</option>
             <option value="openai">openai</option>
+            <option value="openai-responses">openai-responses</option>
             <option value="anthropic">anthropic</option>
             <option value="deepseek">deepseek</option>
             <option value="deepseek-v4">deepseek-v4</option>
@@ -1162,7 +1163,7 @@ function getHtml() {
       </div>
       <div class="field">
         <label class="muted" for="modelInput">Model ID</label>
-        <input id="modelInput" type="text" placeholder="e.g. anthropic/claude-sonnet-4.5" />
+        <input id="modelInput" type="text" placeholder="Optional: leave blank for preset default" />
       </div>
       <div class="field">
         <label class="muted" for="apiKeyInput">API Key</label>

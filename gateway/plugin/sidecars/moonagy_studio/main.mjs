@@ -1485,6 +1485,7 @@ const HTML = `<!DOCTYPE html>
             <option value="anthropic">Anthropic Messages API (/v1/messages)</option>
             <option value="openrouter">OpenRouter (openrouter.ai/api/v1)</option>
             <option value="deepseek">DeepSeek (api.deepseek.com/v1)</option>
+            <option value="deepseek-v4">DeepSeek V4 Pro</option>
             <option value="groq">Groq (api.groq.com/openai/v1)</option>
             <option value="together">Together AI</option>
             <option value="fireworks">Fireworks AI</option>
@@ -2835,7 +2836,7 @@ function renderProviders() {
         '</div>'
       ) : '') +
       '<div class="quick-add-bar">' +
-        '<input type="text" class="m-quick-id" placeholder="Add model ID (e.g. gpt-5.4, claude-sonnet-4-6)" aria-label="Add model ID to ' + esc(p.name || p.id) + '" />' +
+        '<input type="text" class="m-quick-id" placeholder="Add model ID (e.g. gpt-6.3-astra, claude-sonnet-5-6)" aria-label="Add model ID to ' + esc(p.name || p.id) + '" />' +
         '<button type="button" class="btn btn-sm btn-primary m-quick-add">+ Add</button>' +
         '<button type="button" class="btn btn-sm p-fetch-models">Fetch</button>' +
       '</div>' +
@@ -3717,29 +3718,30 @@ function addProviderPreset(kind) {
   if (!state.config) { toast('Gateway offline — cannot add provider yet.', 'err'); return; }
   const n = state.config.providers.length + 1;
   const presets = {
-    anthropic: { id: 'anthropic-' + n, name: 'Anthropic ' + n, api: 'anthropic-messages', auth: 'apiKey', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-5' },
-    openai: { id: 'openai-' + n, name: 'OpenAI ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1' },
-    'openai-responses': { id: 'openai-resp-' + n, name: 'OpenAI Responses ' + n, api: 'openai-responses', auth: 'bearer', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.4' },
-    openrouter: { id: 'openrouter-' + n, name: 'OpenRouter ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-sonnet-4.5' },
-    deepseek: { id: 'deepseek-' + n, name: 'DeepSeek ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-    groq: { id: 'groq-' + n, name: 'Groq ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
-    together: { id: 'together-' + n, name: 'Together AI ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.together.xyz/v1', model: 'meta-llama/Llama-3.3-70B-Instruct-Turbo' },
-    fireworks: { id: 'fireworks-' + n, name: 'Fireworks AI ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.fireworks.ai/inference/v1', model: 'accounts/fireworks/models/deepseek-v3' },
-    gemini: { id: 'gemini-api-' + n, name: 'Google AI Studio ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-pro' },
-    qwen: { id: 'qwen-' + n, name: 'Qwen / DashScope ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', model: 'qwen-max' },
-    zai: { id: 'zai-' + n, name: 'Z.ai / GLM ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.z.ai/api/paas/v4', model: 'glm-5.3' },
-    kimi: { id: 'kimi-' + n, name: 'Moonshot / Kimi ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.moonshot.ai/v1', model: 'kimi-k2.5' },
+    anthropic: { id: 'anthropic-' + n, name: 'Anthropic ' + n, api: 'anthropic-messages', auth: 'apiKey', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-5-6', contextWindow: 1000000, maxTokens: 128000 },
+    openai: { id: 'openai-' + n, name: 'OpenAI ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.3-astra', contextWindow: 1050000, maxTokens: 128000 },
+    'openai-responses': { id: 'openai-resp-' + n, name: 'OpenAI Responses ' + n, api: 'openai-responses', auth: 'bearer', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.3-astra', contextWindow: 1050000, maxTokens: 128000 },
+    openrouter: { id: 'openrouter-' + n, name: 'OpenRouter ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-sonnet-5.6', contextWindow: 1000000, maxTokens: 128000 },
+    deepseek: { id: 'deepseek-' + n, name: 'DeepSeek ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash', contextWindow: 1048576, maxTokens: 393216 },
+    'deepseek-v4': { id: 'deepseek-v4-' + n, name: 'DeepSeek V4 ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-v4-pro', contextWindow: 1048576, maxTokens: 393216 },
+    groq: { id: 'groq-' + n, name: 'Groq ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', contextWindow: 131072, maxTokens: 65536 },
+    together: { id: 'together-' + n, name: 'Together AI ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.together.xyz/v1', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', contextWindow: 1048576, maxTokens: 384000 },
+    fireworks: { id: 'fireworks-' + n, name: 'Fireworks AI ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.fireworks.ai/inference/v1', model: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', contextWindow: 1048576, maxTokens: 384000 },
+    gemini: { id: 'gemini-api-' + n, name: 'Google AI Studio ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-helium', contextWindow: 1048576, maxTokens: 65536 },
+    qwen: { id: 'qwen-' + n, name: 'Qwen / DashScope ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', model: 'qwen4-max', contextWindow: 1000000, maxTokens: 262144 },
+    zai: { id: 'zai-' + n, name: 'Z.ai / GLM ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.z.ai/api/paas/v4', model: 'glm-5.4', contextWindow: 1000000, maxTokens: 131072 },
+    kimi: { id: 'kimi-' + n, name: 'Moonshot / Kimi ' + n, api: 'openai-compatible', auth: 'bearer', baseUrl: 'https://api.moonshot.ai/v1', model: 'kimi-k3.1-pro', contextWindow: 1048576, maxTokens: 1048576 },
     ollama: { id: 'ollama-' + n, name: 'Ollama (Local) ' + n, api: 'openai-compatible', auth: 'none', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.3' },
     lmstudio: { id: 'lmstudio-' + n, name: 'LM Studio (Local) ' + n, api: 'openai-compatible', auth: 'none', baseUrl: 'http://127.0.0.1:1234/v1', model: 'local-model' },
   };
   const p = presets[kind] || presets.openai;
-  const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses';
+  const isReasoning = p.auth !== 'none';
   state.config.providers.push({
     id: p.id, name: p.name, enabled: true, api: p.api, baseUrl: p.baseUrl, auth: p.auth, apiKey: '', source: p.auth === 'none' ? 'local' : 'manual',
     models: [{
       id: p.model, alias: uniqueAlias(p.model), name: p.model, enabled: true, inputs: ['text'],
       reasoning: isReasoning, thinking: { mode: isReasoning ? 'anthropic-adaptive' : 'off', efforts: ['low', 'medium', 'high'], defaultLevel: 'high' },
-      contextWindow: 200000, maxTokens: 32768, defaultMaxOut: 16384, supportsTools: true,
+      contextWindow: p.contextWindow || 128000, maxTokens: p.maxTokens || 16384, defaultMaxOut: 16384, supportsTools: true,
     }],
   });
   state.openSettings[p.id] = true;
